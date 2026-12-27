@@ -1,0 +1,6 @@
+zig-out/
+.zig-cache/
+shots/
+*.png
+*.tmp
+*.lock

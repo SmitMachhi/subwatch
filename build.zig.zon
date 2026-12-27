@@ -1,0 +1,12 @@
+.{
+    .name = .subwatch,
+    .version = "0.1.0",
+    .fingerprint = 0x2ab8a5fc85217fa5,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
