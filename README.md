@@ -91,9 +91,23 @@ subwatch -list -account user -month 2027-02 -json
 
 #### Check due dates (`-due`)
 
-Show charges matching the configured reminder days from a target date. Optional flags: `-date YYYY-MM-DD`, `-account <email|local|all>`, `-remind <days>`, `-json`, `-data <path>`. `-remind 0,1,7` overrides `config.json` `"remind"` for one run (`-remind ""` disables alerts for that run). Alerts sort by date ascending, then name, then id. Human output phrases each alert as `today`, `tomorrow`, or `in 7 days`.
+Show charges matching the configured reminder days from a target date. Optional flags: `-date YYYY-MM-DD`, `-account <email|local|all>`, `-remind <days>`, `-json`, `-data <path>`. `-remind 0,1,7` overrides `config.json` `"remind"` for one run (`-remind ""` disables alerts for that run). `-account` filters matching alerts. Alerts sort by date ascending, then name, then id.
 
-With `-json`, output uses `date`, `remind`, and `alerts`:
+Plain output prints one tab-separated line per alert:
+
+```text
+<id>	<name> charges <price> <when> (<Weekday> <Mon> <day>) on <account>
+```
+
+Lines omit ` on <account>` when a row has no account. Example:
+
+```text
+music-cloud	Music Cloud charges $12.99 tomorrow (Fri Jan 15) on user@example.com
+```
+
+Relative phrasing uses `today`, `tomorrow`, or `in N days` (for example `in 7 days`). Prices show 2 decimals with the same currency symbols used in `-list`, `-html`, and `-shot` (`$` for dollar currencies such as USD and CAD, `€`, `£`, `¥`, `₹`, `₩`, `CHF `, or `CODE ` for other codes). Plain `-due` prints nothing and exits `0` when no alerts match or reminders are disabled.
+
+With `-json`, output keeps raw ISO currency codes and uses `date`, `remind`, and `alerts`:
 
 ```json
 {
@@ -196,7 +210,7 @@ subwatch -set -id spotify -price 12.49 -data /tmp/subwatch-demo/subscriptions.js
 subwatch -shot -highlight netflix -month 2027-01 -today 2027-01-14 -o /tmp/subwatch-demo/netflix.png -data /tmp/subwatch-demo/subscriptions.json
 ```
 
-In `-due -json`, each match appears under `alerts` with `daysUntil` and `currency`. In plain text, `-due` prints `today`, `tomorrow`, or `in 7 days`.
+In `-due -json`, each match appears under `alerts` with `daysUntil` and `currency`. In plain text, `-due` prints one `<id><TAB><message>` line per alert (or nothing with exit `0` when none match).
 
 ### Schema and recurrence
 
@@ -282,7 +296,7 @@ Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the verifi
 - `src/render.zig` and `src/render/`: thin facade and focused submodules for static HTML rendering, browser discovery, CDP client, and screenshot capture
 - `src/styles/*.css`: 8 CSS section files concatenated and embedded at compile time
 - `examples/subscriptions.example.json`: fake sample subscription data
-- `scripts/e2e.sh` and `scripts/e2e/`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite with modular helpers (including `scripts/e2e/due.sh`)
+- `scripts/e2e.sh` and `scripts/e2e/`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite with modular helpers (including `scripts/e2e/due.sh` and `scripts/e2e/due_text.sh`)
 - `scripts/check-size.sh` and `scripts/check-size/`: file length (`<= 200` lines), function length (`<= 50` lines), and Zig `test`-block checker
 - `scripts/e2e-visual.sh` and `scripts/visual/`: visual parity check against reference PNG baselines via ImageMagick `compare`
 - `scripts/parity.sh` and `scripts/parity/`: optional Node comparison script, runner, `due_norm.py`, and edge fixture

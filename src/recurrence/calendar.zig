@@ -151,9 +151,25 @@ fn weekdayName(dow: u8) []const u8 {
     return names[dow];
 }
 
+fn shortWeekdayName(dow: u8) []const u8 {
+    const names = [_][]const u8{
+        "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+    };
+    if (dow > 6) return "";
+    return names[dow];
+}
+
 pub fn formatRowDate(buf: []u8, d: Date) []const u8 {
     return std.fmt.bufPrint(buf, "{s}, {s} {d}", .{
         weekdayName(dayOfWeek(d)),
+        shortMonthName(d.month),
+        d.day,
+    }) catch buf[0..0];
+}
+
+pub fn formatShortDate(buf: []u8, d: Date) []const u8 {
+    return std.fmt.bufPrint(buf, "{s} {s} {d}", .{
+        shortWeekdayName(dayOfWeek(d)),
         shortMonthName(d.month),
         d.day,
     }) catch buf[0..0];

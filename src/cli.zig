@@ -62,6 +62,8 @@ const help_text =
     \\  - Timezone resolution: config.json -> $TZ -> system timezone -> UTC (warns on stderr if falling back to UTC).
     \\  - Default currency when config.json omits "currency": USD.
     \\  - -due checks charges matching configured or overridden lead days.
+    \\  - Plain -due prints one <id><TAB><message> line per alert, soonest first, with 2-decimal prices and currency symbols. Prints nothing (exit 0) when no alerts match or reminders are off.
+    \\  - -due -json prints JSON with "date", "remind", and "alerts" (raw ISO currency codes).
     \\  - config.json "remind" defaults to [0, 1] (integers 0..365; [] turns off alerts).
     \\  - -remind overrides config.json for one -due run (comma-separated 0..365; "" turns off alerts).
     \\  - -list/-due/-html/-shot fail on unknown -account or -highlight values; -account accepts full email, unambiguous local part (case-insensitive), or "all".

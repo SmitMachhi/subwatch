@@ -29,7 +29,7 @@ PY
 }
 
 test_due_defaults_and_config() {
-  local out txt
+  local out txt expected_txt
   rm -f "$DUE_CFG"
   out="$("$ZIG_BIN" -due -date 2026-12-31 -data "$DUE_DATA" -json)"
   _due_py "-due default [0,1] shape/keys" "$out" \
@@ -37,8 +37,12 @@ test_due_defaults_and_config() {
   _due_py "-due default currencies and sort" "$out" \
     '[(x["id"],x["date"],x["daysUntil"],x["currency"]) for x in d["alerts"]]==[("dec-end-b","2026-12-31",0,"USD"),("dec-end-a","2026-12-31",0,"CAD"),("dec-end-z","2026-12-31",0,"USD"),("ny-plan","2027-01-01",1,"USD")]'
   txt="$("$ZIG_BIN" -due -date 2026-12-31 -data "$DUE_DATA")"
-  assert_contains "-due text shows today" "$txt" "today"
-  assert_contains "-due text shows tomorrow" "$txt" "tomorrow"
+  expected_txt="$(printf '%s\n' \
+    $'dec-end-b\talpha charges $6.00 today (Thu Dec 31) on bob@example.com' \
+    $'dec-end-a\tAlpha charges $5.00 today (Thu Dec 31) on alice@example.com' \
+    $'dec-end-z\tZulu charges $15.00 today (Thu Dec 31) on alice@example.com' \
+    $'ny-plan\tNewYear Plan charges $99.00 tomorrow (Fri Jan 1) on alice@example.com')"
+  assert_eq "-due default plain TSV matches exact lines" "$expected_txt" "$txt"
 
   printf '{"remind":null}\n' > "$DUE_CFG"
   out="$("$ZIG_BIN" -due -date 2026-12-31 -data "$DUE_DATA" -json)"
@@ -49,7 +53,8 @@ test_due_defaults_and_config() {
   _due_py "-due config remind [7] filters to +7 days" "$out" \
     'd["remind"]==[7] and [(x["id"],x["date"],x["daysUntil"]) for x in d["alerts"]]==[("week-sub","2027-01-13",7)]'
   txt="$("$ZIG_BIN" -due -date 2027-01-06 -data "$DUE_DATA")"
-  assert_contains "-due text shows in 7 days" "$txt" "in 7 days"
+  assert_eq "-due text shows exact in 7 days TSV line" \
+    $'week-sub\tWeekly charges $3.50 in 7 days (Wed Jan 13) on bob@example.com' "$txt"
 
   printf '{"remind":[7,0,7]}\n' > "$DUE_CFG"
   out="$("$ZIG_BIN" -due -date 2027-01-06 -data "$DUE_DATA" -json)"
@@ -60,10 +65,9 @@ test_due_defaults_and_config() {
   out="$("$ZIG_BIN" -due -date 2026-12-31 -data "$DUE_DATA" -json)"
   _due_py "-due config remind [] disables alerts" "$out" 'd["remind"]==[] and d["alerts"]==[]'
   txt="$("$ZIG_BIN" -due -date 2026-12-31 -data "$DUE_DATA")"
-  assert_contains "-due text shows remind: off" "$txt" "remind: off"
-  assert_contains "-due text shows No reminders configured." "$txt" "No reminders configured."
+  assert_eq "-due text is empty when config remind []" "" "$txt"
   txt="$("$ZIG_BIN" -due -date 2027-01-10 -remind 0,1 -data "$DUE_DATA")"
-  assert_contains "-due text shows No charges due." "$txt" "No charges due."
+  assert_eq "-due text is empty when no charges due" "" "$txt"
 }
 
 test_due_override_and_account() {
@@ -78,6 +82,8 @@ test_due_override_and_account() {
   printf '{"remind":[0,1]}\n' > "$DUE_CFG"
   out="$("$ZIG_BIN" -due -date 2026-12-31 -remind "" -data "$DUE_DATA" -json)"
   _due_py "-due -remind empty disables alerts" "$out" 'd["remind"]==[] and d["alerts"]==[]'
+  txt="$("$ZIG_BIN" -due -date 2026-12-31 -remind "" -data "$DUE_DATA")"
+  assert_eq "-due text is empty when -remind empty" "" "$txt"
 
   out="$("$ZIG_BIN" -due -date 2026-12-31 -account alice -data "$DUE_DATA" -json)"
   _due_py "-due -account local part filters" "$out" '[x["id"] for x in d["alerts"]]==["dec-end-a","dec-end-z","ny-plan"]'
@@ -86,7 +92,15 @@ test_due_override_and_account() {
   out="$("$ZIG_BIN" -due -date 2026-12-31 -account all -data "$DUE_DATA" -json)"
   _due_py "-due -account all keeps all alerts" "$out" '[x["id"] for x in d["alerts"]]==["dec-end-b","dec-end-a","dec-end-z","ny-plan"]'
   txt="$("$ZIG_BIN" -due -date 2026-12-31 -account bob@example.com -data "$DUE_DATA")"
-  assert_contains "-due text supports -account filter" "$txt" "bob@example.com"
+  assert_eq "-due text supports -account filter" \
+    $'dec-end-b\talpha charges $6.00 today (Thu Dec 31) on bob@example.com' "$txt"
+  local rc=0
+  set +e
+  txt="$("$ZIG_BIN" -due -date 2027-02-01 -remind 0 -account bob@example.com -data "$DUE_DATA")"
+  rc=$?
+  set -e
+  assert_eq "-due text exits 0 when known -account has zero alerts" "0" "$rc"
+  assert_eq "-due text is empty when known -account has zero alerts" "" "$txt"
 }
 
 test_due_boundaries_and_sort() {

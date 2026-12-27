@@ -69,17 +69,6 @@ fn writeDueJson(w: *Io.Writer, report: *const rec.DueReport) !void {
     try w.writeAll("}\n");
 }
 
-fn writeRemindText(w: *Io.Writer, remind_days: []const u16) !void {
-    if (remind_days.len == 0) {
-        try w.writeAll("off");
-        return;
-    }
-    for (remind_days, 0..) |d, i| {
-        if (i > 0) try w.writeAll(", ");
-        try w.print("{d}", .{d});
-    }
-}
-
 fn formatDaysUntil(tmp: Allocator, days_until: u16) ![]const u8 {
     return switch (days_until) {
         0 => "today",
@@ -88,55 +77,31 @@ fn formatDaysUntil(tmp: Allocator, days_until: u16) ![]const u8 {
     };
 }
 
-fn writeDueAlertsText(tmp: Allocator, w: *Io.Writer, alerts: []const rec.DueItem) !void {
-    const whens = try tmp.alloc([]const u8, alerts.len);
-    const prices = try tmp.alloc([]u8, alerts.len);
-    var when_w: usize = 0;
-    var name_w: usize = 0;
-    var price_w: usize = 0;
-    var acct_w: usize = 0;
-
-    for (alerts, 0..) |item, i| {
-        whens[i] = try formatDaysUntil(tmp, item.days_until);
-        prices[i] = try rec.formatCurrency(tmp, item.price, item.currency);
-        const acct_str = item.account orelse "No account";
-        when_w = @max(when_w, format.displayWidth(whens[i]));
-        name_w = @max(name_w, format.displayWidth(item.name));
-        price_w = @max(price_w, format.displayWidth(prices[i]));
-        acct_w = @max(acct_w, format.displayWidth(acct_str));
-    }
-
-    for (alerts, 0..) |item, i| {
-        const date_buf = rec.formatIsoDate(item.date);
-        const acct_str = item.account orelse "No account";
-        try w.print("  {s}  ", .{date_buf[0..]});
-        try format.writePadRight(w, whens[i], when_w);
-        try w.writeAll("  ");
-        try format.writePadRight(w, item.name, name_w);
-        try w.writeAll("  ");
-        try format.writePadLeft(w, prices[i], price_w);
-        try w.writeAll("  ");
-        try format.writePadRight(w, acct_str, acct_w);
-        try w.print("  [{s}]\n", .{item.id});
+fn writeCleanText(w: *Io.Writer, s: []const u8) !void {
+    for (s) |c| {
+        const out = if (c == '\t' or c == '\r' or c == '\n') ' ' else c;
+        try w.writeByte(out);
     }
 }
 
 fn writeDueText(tmp: Allocator, w: *Io.Writer, report: *const rec.DueReport) !void {
-    const scope = report.account orelse "All accounts";
-    const date_buf = rec.formatIsoDate(report.date);
-    try w.print("Due check for {s} ({s}, remind: ", .{ date_buf[0..], scope });
-    try writeRemindText(w, report.remind);
-    try w.writeAll(")\n\n");
+    if (report.alerts.len == 0) return;
 
-    if (report.remind.len == 0) {
-        try w.writeAll("No reminders configured.\n");
-        return;
+    var date_buf: [16]u8 = undefined;
+    for (report.alerts) |item| {
+        const price = try rec.formatCurrency(tmp, item.price, item.currency);
+        const when = try formatDaysUntil(tmp, item.days_until);
+        const short_date = rec.formatShortDate(&date_buf, item.date);
+
+        try w.print("{s}\t", .{item.id});
+        try writeCleanText(w, item.name);
+        try w.print(" charges {s} {s} ({s})", .{ price, when, short_date });
+        if (item.account) |acct| {
+            try w.writeAll(" on ");
+            try writeCleanText(w, acct);
+        }
+        try w.writeByte('\n');
     }
-    if (report.alerts.len == 0) {
-        try w.writeAll("No charges due.\n");
-        return;
-    }
-    try writeDueAlertsText(tmp, w, report.alerts);
 }
 
 pub fn handle(

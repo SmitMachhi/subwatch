@@ -57,9 +57,23 @@ subwatch -list -account user -month 2027-02 -json
 
 ### Check upcoming due charges (`-due`)
 
-Show charges matching the configured reminder days from a target date. `config.json` sets `"remind"` (default `[0, 1]`, whole days `0` to `365`, sorted and deduplicated, `[]` disables alerts). Pass `-remind <days>` to override it for one run, or `-remind ""` to disable alerts for that run.
+Show charges matching the configured reminder days from a target date. `config.json` sets `"remind"` (default `[0, 1]`, whole days `0` to `365`, sorted and deduplicated, `[]` disables alerts). Pass `-remind <days>` to override it for one run, or `-remind ""` to disable alerts for that run. `-account <email|local|all>` filters alerts. Unknown or ambiguous accounts fail with exit `1`.
 
-Human output phrases each match as `today`, `tomorrow`, or `in 7 days`. Alerts sort by date ascending, then name, then id. With `-json`, output uses `date`, `remind`, and `alerts`:
+Plain output prints one tab-separated line per alert, soonest first (date ascending, then name, then id):
+
+```text
+<id>	<name> charges <price> <when> (<Weekday> <Mon> <day>) on <account>
+```
+
+Lines omit ` on <account>` when a row has no account. Example:
+
+```text
+music-cloud	Music Cloud charges $12.99 tomorrow (Fri Jan 15) on user@example.com
+```
+
+Relative phrasing uses `today`, `tomorrow`, or `in N days` (for example `in 7 days`). Prices show 2 decimals with currency symbols (`$` for dollar currencies such as USD and CAD, `€`, `£`, `¥`, `₹`, `₩`, `CHF `, or `CODE ` for other codes). When no alerts match or reminders are disabled, plain `-due` prints nothing and exits `0`.
+
+Use `-json` for machine-readable output and raw ISO currency codes. JSON output contains `date`, `remind`, and `alerts`:
 
 ```json
 {
@@ -167,29 +181,28 @@ subwatch -h
 
 ## Alert rules
 
-- Run `subwatch -due -json` once per day.
-- Stay silent when `alerts` is empty.
-- For each item in `alerts`, send one short line phrased from `daysUntil` (`0` = today, `1` = tomorrow, `N` = in `N` days) plus a `subwatch -shot -highlight <id>` screenshot.
+- Run `subwatch -due` once per day (or `subwatch -due -json` for agents that read JSON).
+- Stay silent when output is empty (or `alerts` is empty in `-json`).
+- For each plain `-due` line, split on the first `<TAB>`. Send the message text after `<TAB>` plus a `subwatch -shot -highlight <id>` screenshot. Do not send the raw `<id><TAB>` prefix.
 - Users can change reminder days or local time at any time. Update `remind` in `config.json` and reschedule the daily routine.
 
 ## Daily routine setup
 
 Schedule one daily cron job or agent routine at the user's chosen local time (for example 9:00 AM local time):
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-DUE="$(subwatch -due -json)"
-[ "$(printf '%s' "$DUE" | jq '.alerts | length')" -eq 0 ] && exit 0
-printf '%s' "$DUE" | jq -r '.alerts[] | [.id, .name, .price, .currency, .date, .daysUntil] | @tsv' |
-while IFS=$'\t' read -r id name price currency date days; do
-  if [ "$days" -eq 0 ]; then when="today"
-  elif [ "$days" -eq 1 ]; then when="tomorrow"
-  else when="in $days days"; fi
+```sh
+#!/bin/sh
+set -eu
+DUE=$(subwatch -due)
+[ -n "$DUE" ] || exit 0
+TAB=$(printf '\t')
+printf '%s\n' "$DUE" | while IFS="$TAB" read -r id line; do
   subwatch -shot -highlight "$id" -o "/tmp/subwatch-$id.png"
-  printf '%s (%s %s) charges %s, %s.\n' "$name" "$currency" "$price" "$when" "$date"
+  printf '%s\n' "$line"
 done
 ```
+
+Agent bots can read `subwatch -due -json` in place of this script.
 
 ## Privacy
 

@@ -9,7 +9,7 @@ pub fn main(init: std.process.Init) u8 {
     const io = init.io;
 
     var stderr_buf: [1024]u8 = undefined;
-    var stderr_fw: std.Io.File.Writer = .init(.stderr(), io, &stderr_buf);
+    var stderr_fw: std.Io.File.Writer = .initStreaming(.stderr(), io, &stderr_buf);
     const stderr = &stderr_fw.interface;
 
     const raw_args = init.minimal.args.toSlice(arena) catch |err| {
@@ -29,7 +29,7 @@ pub fn main(init: std.process.Init) u8 {
     }
 
     var stdout_buf: [4096]u8 = undefined;
-    var stdout_fw: std.Io.File.Writer = .init(.stdout(), io, &stdout_buf);
+    var stdout_fw: std.Io.File.Writer = .initStreaming(.stdout(), io, &stdout_buf);
     const stdout = &stdout_fw.interface;
 
     return cli.run(gpa, io, args, init.environ_map, stdout, stderr);

@@ -43,6 +43,7 @@ pub const addMonths = calendar.addMonths;
 pub const dayOfWeek = calendar.dayOfWeek;
 pub const monthName = calendar.monthName;
 pub const formatRowDate = calendar.formatRowDate;
+pub const formatShortDate = calendar.formatShortDate;
 
 // Cycle, currency, and JSON number formatting
 pub const formatCycleLabel = format.formatCycleLabel;
