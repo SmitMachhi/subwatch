@@ -229,14 +229,16 @@ Common errors:
 
 ### Verification
 
-Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the end-to-end scripts:
+Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the verification scripts:
 
-- `scripts/e2e.sh`: end-to-end suite in temporary directories. Covers CLI lifecycle, recurrence math, validation errors, lock and concurrency cases, icons, `-html`, and `-shot`.
+- `scripts/e2e.sh`: end-to-end suite in temporary directories. Covers CLI lifecycle, recurrence math, validation errors, lock and concurrency cases, icons, `-html`, and `-shot`. Also invokes `scripts/check-size.sh`.
+- `scripts/check-size.sh`: enforces `<= 200` lines per file, `<= 50` lines per function, and no Zig `test` blocks across `build.zig`, `src/`, and `scripts/`.
 - `scripts/e2e-visual.sh`: visual parity check comparing `-shot` output against reference PNG baselines with ImageMagick `compare -metric AE`. Pass `--baseline <dir>` and `--data <path>`, or set `SUBWATCH_BASELINE_DIR` and `SUBWATCH_BASELINE_DATA`. Defaults use `--max-ae 50000`, `--max-fuzz25-ae 5000`, and `--today 2026-12-27`. Pass `SUBWATCH_MAX_AE=0 SUBWATCH_MAX_FUZZ25_AE=0` for strict same-version Chromium checks. Skips if the baseline directory is missing or the data path is unset.
 - `scripts/parity.sh`: optional Node comparison script for CLI JSON output. Pass `--real-data <path>`, `--node <path>`, `--zig <path>`, or `--tz <iana>`.
 
 ```bash
 ./scripts/e2e.sh
+./scripts/check-size.sh
 ./scripts/e2e-visual.sh --baseline /path/to/baselines --data /path/to/subscriptions.json
 ./scripts/parity.sh --real-data examples/subscriptions.example.json
 ```
@@ -245,15 +247,16 @@ Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the end-to
 
 - `build.zig`: Zig 0.17.1 build configuration
 - `src/main.zig`: executable entrypoint
-- `src/cli.zig`: flag parser, validation, help text, and command dispatch
-- `src/data.zig`: config load, JSON validation, atomic save, `-init`, and file locking
-- `src/recurrence.zig`: date, timezone, account, recurrence math, and report builders
-- `src/icon.zig`: icon lookup, magic-byte inspection, file writes, and cleanup
-- `src/render.zig`: static HTML renderer, browser discovery, CDP client, and screenshot capture
-- `src/styles.css`: stylesheet embedded into generated HTML
+- `src/cli.zig` and `src/cli/`: thin facade and focused submodules for flag parsing, validation, help text, and command dispatch
+- `src/data.zig` and `src/data/`: thin facade and focused submodules for config load, JSON validation, atomic save, `-init`, and file locking
+- `src/recurrence.zig` and `src/recurrence/`: thin facade and focused submodules for date, timezone, account, recurrence math, and report builders
+- `src/icon.zig` and `src/icon/`: thin facade and focused submodules for icon lookup, magic-byte inspection, file writes, and cleanup
+- `src/render.zig` and `src/render/`: thin facade and focused submodules for static HTML rendering, browser discovery, CDP client, and screenshot capture
+- `src/styles/*.css`: 8 CSS section files concatenated and embedded at compile time
 - `examples/subscriptions.example.json`: fake sample subscription data
-- `scripts/e2e.sh`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite
-- `scripts/e2e-visual.sh`: visual parity check against reference PNG baselines via ImageMagick `compare`
-- `scripts/parity.sh`: optional Node comparison script
+- `scripts/e2e.sh` and `scripts/e2e/`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite with modular helpers
+- `scripts/check-size.sh` and `scripts/check-size/`: file length (`<= 200` lines), function length (`<= 50` lines), and Zig `test`-block checker
+- `scripts/e2e-visual.sh` and `scripts/visual/`: visual parity check against reference PNG baselines via ImageMagick `compare`
+- `scripts/parity.sh` and `scripts/parity/`: optional Node comparison script, runner, and edge fixture
 - `SKILL.md`: agent skill instructions
 - `LICENSE`: MIT license

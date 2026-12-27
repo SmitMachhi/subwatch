@@ -1,0 +1,161 @@
+/* Desk / Notepad Calendar Card */
+.calendar-card {
+  position: relative;
+  width: 100%;
+  background-color: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  padding: 34px 20px 22px;
+  margin-top: 8px;
+}
+
+/* Spiral binding rings along the top edge */
+.spiral-binding {
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+  height: 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.spiral-ring {
+  position: relative;
+  width: 12px;
+  height: 18px;
+  display: flex;
+  justify-content: center;
+}
+
+/* Recessed paper punch hole */
+.spiral-ring::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #c7c7cc 0%, #dcdce1 55%, #ececf0 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.22),
+    0 0.5px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Metallic spiral wire loop */
+.spiral-ring::after {
+  content: "";
+  position: absolute;
+  top: -10px;
+  width: 5.5px;
+  height: 24px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    #b6b6bc 0%,
+    #f2f2f5 38%,
+    #ffffff 52%,
+    #d6d6dc 78%,
+    #a8a8af 100%
+  );
+  box-shadow:
+    0 2px 3px rgba(0, 0, 0, 0.14),
+    0 0 0 0.5px rgba(0, 0, 0, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  margin-bottom: 16px;
+}
+
+.calendar-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.calendar-month {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.calendar-year {
+  font-weight: 400;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -8px;
+}
+
+.nav-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background-color: transparent;
+  color: #6e6e73;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+/* Extend touch/click target to >= 40x40px */
+.nav-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-btn:hover {
+    background-color: rgba(0, 0, 0, 0.048);
+    color: var(--text-primary);
+  }
+}
+
+.nav-btn:active {
+  transform: scale(0.96);
+}
+
+.nav-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Weekday labels */
+.weekday-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 6px;
+  text-align: center;
+}
+
+.weekday-row span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  letter-spacing: -0.005em;
+}
+

@@ -1,0 +1,162 @@
+/* Right Column: Upcoming & Paid lists */
+.right-column {
+  min-width: 0;
+  padding-top: 14px;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.section-title--muted {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+}
+
+.sort-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px 5px 12px;
+  border: none;
+  border-radius: 999px;
+  background-color: var(--surface-muted);
+  color: #6e6e73;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.sort-pill[hidden] {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sort-pill:hover {
+    background-color: #e4e4e8;
+    color: var(--text-primary);
+  }
+}
+
+.sort-pill:active {
+  transform: scale(0.96);
+}
+
+.sort-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.paid-section {
+  margin-top: 22px;
+}
+
+.paid-section .section-header {
+  margin-bottom: 4px;
+}
+
+.sub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sub-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 10px;
+  margin: 0 -10px;
+  border-radius: var(--radius-row);
+  transition:
+    background-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.sub-row::after {
+  content: "";
+  position: absolute;
+  left: 60px;
+  right: 10px;
+  bottom: 0;
+  height: 1px;
+  background-color: var(--divider);
+  pointer-events: none;
+}
+
+.sub-row:last-child::after,
+.sub-row.is-highlighted::after,
+.sub-row:has(+ .sub-row.is-highlighted)::after {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sub-row:hover {
+    background-color: rgba(0, 0, 0, 0.028);
+  }
+}
+
+.sub-row.is-highlighted {
+  background-color: var(--accent-soft);
+  box-shadow:
+    inset 0 0 0 1.5px var(--accent-ring),
+    0 0 0 3px var(--accent-glow);
+}
+
+.sub-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-icon-list);
+  overflow: hidden;
+  flex-shrink: 0;
+  background-color: var(--surface);
+  box-shadow: var(--shadow-icon);
+}
+
+.app-icon-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.app-icon-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  user-select: none;
+}
+
+.sub-icon .app-icon-letter {
+  font-size: 16px;
+}
+
+.cal-icon .app-icon-letter {
+  font-size: 13px;
+}
+

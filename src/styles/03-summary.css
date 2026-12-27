@@ -1,0 +1,98 @@
+/* Left column: Summary + Calendar Card */
+.left-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 8px;
+}
+
+.summary {
+  width: 100%;
+  text-align: center;
+  margin-bottom: 26px;
+}
+
+.summary-total {
+  font-size: 58px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-caption {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  color: var(--text-secondary);
+}
+
+.summary-subtotals {
+  margin: 12px auto 0;
+  width: 100%;
+  max-width: 244px;
+  min-height: 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+
+.summary-subtotals:empty {
+  display: none;
+}
+
+.subtotal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.subtotal-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  letter-spacing: -0.005em;
+}
+
+.subtotal-label-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtotal-amount {
+  font-weight: 500;
+  color: #6e6e73;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.subtotal-amount.is-zero {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.summary-account-line {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.036);
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 1.4;
+  color: #6e6e73;
+  letter-spacing: -0.005em;
+}
+

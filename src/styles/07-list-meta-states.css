@@ -1,0 +1,135 @@
+.sub-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.sub-name {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sub-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.sub-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1.5px 7px 1.5px 6px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.04);
+  color: #6e6e73;
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+}
+
+.account-pill .account-dot {
+  width: 5px;
+  height: 5px;
+}
+
+.account-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-row--paid .account-pill {
+  background-color: rgba(0, 0, 0, 0.032);
+  color: var(--text-secondary);
+}
+
+.sub-row.is-highlighted .account-pill {
+  background-color: rgba(255, 255, 255, 0.72);
+  color: #48484a;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 113, 227, 0.14);
+}
+
+.paid-check {
+  width: 13px;
+  height: 13px;
+  color: var(--green);
+  flex-shrink: 0;
+}
+
+.sub-price {
+  margin-left: auto;
+  padding-left: 16px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sub-row--paid .sub-price {
+  color: #6e6e73;
+  font-weight: 500;
+}
+
+.empty-note {
+  padding: 14px 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.empty-state {
+  padding: 20px 18px;
+  border-radius: 16px;
+  background-color: rgba(0, 0, 0, 0.024);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.038);
+}
+
+.empty-state-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: #6e6e73;
+  letter-spacing: -0.01em;
+}
+
+.empty-state-detail {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.error-banner {
+  margin-top: 24px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: #fff2f2;
+  color: #b42318;
+  font-size: 14px;
+  box-shadow: 0 0 0 1px rgba(180, 35, 24, 0.14);
+}
+

@@ -1,0 +1,105 @@
+[
+  {
+    "id": "m-day-29",
+    "name": "Monthly 29",
+    "price": 10.00,
+    "currency": "USD",
+    "cycle": "monthly",
+    "nextCharge": "2027-01-29",
+    "icon": "",
+    "color": "#0071E3",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "m-day-30",
+    "name": "Monthly 30",
+    "price": 20.50,
+    "currency": "USD",
+    "cycle": "monthly",
+    "nextCharge": "2027-01-30",
+    "icon": "",
+    "color": "#34C759",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "m-day-31",
+    "name": "Monthly 31",
+    "price": 30.25,
+    "currency": "USD",
+    "cycle": "monthly",
+    "nextCharge": "2027-01-31",
+    "icon": "",
+    "color": "#FF9500",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "y-leap-29",
+    "name": "Leap Yearly",
+    "price": 120.00,
+    "currency": "USD",
+    "cycle": "yearly",
+    "nextCharge": "2024-02-29",
+    "icon": "",
+    "color": "#5856D6",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "w-mon",
+    "name": "Weekly Plan",
+    "price": 4.25,
+    "currency": "USD",
+    "cycle": "weekly",
+    "nextCharge": "2026-01-05",
+    "icon": "",
+    "color": "#FF2D55",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "d-every-1",
+    "name": "Every 1 Day",
+    "price": 1.00,
+    "currency": "USD",
+    "cycle": "days",
+    "intervalDays": 1,
+    "nextCharge": "2026-06-15",
+    "icon": "",
+    "color": "#32ADE6",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "d-every-7",
+    "name": "Every 7 Days",
+    "price": 7.00,
+    "currency": "USD",
+    "cycle": "days",
+    "intervalDays": 7,
+    "nextCharge": "2026-01-03",
+    "icon": "",
+    "color": "#AF52DE",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "d-every-90",
+    "name": "Every 90 Days",
+    "price": 45.00,
+    "currency": "USD",
+    "cycle": "days",
+    "intervalDays": 90,
+    "nextCharge": "2027-03-01",
+    "icon": "",
+    "color": "#00A896",
+    "account": "edge@example.com"
+  },
+  {
+    "id": "d-every-365",
+    "name": "Every 365 Days",
+    "price": 99.00,
+    "currency": "USD",
+    "cycle": "days",
+    "intervalDays": 365,
+    "nextCharge": "2026-02-28",
+    "icon": "",
+    "color": "#5E5CE6",
+    "account": "edge@example.com"
+  }
+]

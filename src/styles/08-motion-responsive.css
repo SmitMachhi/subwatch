@@ -1,0 +1,88 @@
+/* Entrance animation (one-time on load) */
+@keyframes enterUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+body.animate-enter .reveal {
+  animation: enterUp 240ms var(--ease-out) both;
+  animation-delay: calc(var(--stagger, 0) * 40ms);
+}
+
+body.animate-enter .sub-row {
+  animation: enterUp 240ms var(--ease-out) both;
+  animation-delay: calc(min(var(--row-index, 0), 8) * 35ms);
+}
+
+/* Static mode for instant settled screenshots */
+body.is-static .reveal,
+body.is-static .sub-row,
+body.is-static .account-tab {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes enterFade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  body.animate-enter .reveal,
+  body.animate-enter .sub-row {
+    animation-name: enterFade;
+  }
+
+  .nav-btn:active,
+  .sort-pill:active,
+  .account-tab:active {
+    transform: none;
+  }
+}
+
+/* Responsive stacking on narrow viewports */
+@media (max-width: 820px) {
+  .page {
+    padding: 22px 20px 44px;
+  }
+
+  .top-bar {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .account-switcher {
+    justify-self: center;
+  }
+
+  .layout {
+    grid-template-columns: 1fr;
+    row-gap: 36px;
+  }
+
+  .left-column {
+    padding-top: 0;
+  }
+
+  .calendar-card {
+    max-width: 420px;
+  }
+
+  .summary {
+    margin-bottom: 32px;
+  }
+
+  .summary-total {
+    font-size: 52px;
+  }
+}
