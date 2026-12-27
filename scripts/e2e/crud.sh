@@ -27,7 +27,7 @@ PY
 }
 
 test_set_and_due() {
-  local set_json due_json due_txt
+  local set_json
   assert_error "-set rejects -every when cycle is not days" \
     -set -id shared-a -cycle monthly -every 7
 
@@ -45,26 +45,6 @@ assert sub.get("icon", "") == ""
 PY
 
   "$ZIG_BIN" -set -id shared-a -icon icons/shared-app.png >/dev/null
-  "$ZIG_BIN" -add -id ny-plan -name "NewYear Plan" -price 99.00 -currency USD -cycle yearly -next 2026-01-01 -account alice@example.com -icon "" >/dev/null
-  "$ZIG_BIN" -add -id dec-end-z -name "Zulu" -price 15.00 -currency USD -cycle monthly -next 2026-12-31 -account alice@example.com -icon "" >/dev/null
-  "$ZIG_BIN" -add -id dec-end-a -name "Alpha" -price 5.00 -currency USD -cycle monthly -next 2026-12-31 -account alice@example.com -icon "" >/dev/null
-
-  due_json="$("$ZIG_BIN" -due -date 2026-12-31 -json)"
-  python3 - "$due_json" <<'PY' && ok "-due crosses year boundary and sorts by name" || fail "-due year-boundary unexpected: $due_json"
-import json, sys
-d = json.loads(sys.argv[1])
-assert set(d.keys()) == {"today", "tomorrow"}, f"unexpected keys: {list(d.keys())}"
-assert [x["id"] for x in d["today"]] == ["dec-end-a", "dec-end-z"]
-assert [x["date"] for x in d["today"]] == ["2026-12-31", "2026-12-31"]
-assert [x["id"] for x in d["tomorrow"]] == ["ny-plan"]
-assert [x["date"] for x in d["tomorrow"]] == ["2027-01-01"]
-assert "currency" not in d["today"][0]
-assert "cycle" not in d["today"][0]
-PY
-
-  due_txt="$("$ZIG_BIN" -due -date 2027-06-05)"
-  assert_contains "-due text shows empty Today marker" "$due_txt" "Today (2027-06-05): none"
-  assert_contains "-due text shows empty Tomorrow marker" "$due_txt" "Tomorrow (2027-06-06): none"
 }
 
 test_rm_shared_icon() {

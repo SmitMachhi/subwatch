@@ -36,6 +36,7 @@ source "$SCRIPT_DIR/e2e/assert.sh"
 source "$SCRIPT_DIR/e2e/png.sh"
 source "$SCRIPT_DIR/e2e/lifecycle.sh"
 source "$SCRIPT_DIR/e2e/crud.sh"
+source "$SCRIPT_DIR/e2e/due.sh"
 source "$SCRIPT_DIR/e2e/recurrence.sh"
 source "$SCRIPT_DIR/e2e/report.sh"
 source "$SCRIPT_DIR/e2e/timezone.sh"
@@ -55,6 +56,7 @@ run_size_check() {
 # Group order matters: lifecycle creates $DATA_FILE used by crud, validation dup-check, and locking storm.
 run_lifecycle_group
 run_crud_group
+run_due_group
 run_recurrence_group
 run_report_group
 run_timezone_group

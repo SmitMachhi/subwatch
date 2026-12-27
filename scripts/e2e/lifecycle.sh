@@ -11,6 +11,7 @@ test_help_and_init() {
   assert_contains "-h documents -html" "$help_out" "-html"
   assert_contains "-h documents -init" "$help_out" "-init"
   assert_contains "-h documents -browser" "$help_out" "-browser"
+  assert_contains "-h documents -remind" "$help_out" "-remind"
   if printf '%s' "$help_out" | grep -qE 'America/|CAD|simple-icons'; then
     fail "-h contains legacy hardcoded defaults"
   else

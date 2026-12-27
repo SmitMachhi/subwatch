@@ -2,7 +2,7 @@
 //!
 //! Usage notes:
 //! - Missing `config.json` returns an empty `Config{}` without error.
-//! - Call `Config.deinit(allocator)` to release duplicated string fields.
+//! - Call `Config.deinit(allocator)` to release owned fields.
 
 const std = @import("std");
 const rec = @import("../recurrence.zig");
@@ -17,6 +17,7 @@ const max_config_bytes: usize = 1 * 1024 * 1024;
 pub const Config = struct {
     timezone: ?[]u8 = null,
     currency: ?[]u8 = null,
+    remind: ?[]u16 = null,
 
     pub fn deinit(self: *Config, allocator: std.mem.Allocator) void {
         if (self.timezone) |tz| {
@@ -26,6 +27,10 @@ pub const Config = struct {
         if (self.currency) |cur| {
             allocator.free(cur);
             self.currency = null;
+        }
+        if (self.remind) |r| {
+            allocator.free(r);
+            self.remind = null;
         }
     }
 };
@@ -48,6 +53,37 @@ fn parseOptionalTrimmedString(
     return trimmed;
 }
 
+fn parseOptionalRemind(
+    allocator: std.mem.Allocator,
+    obj: std.json.ObjectMap,
+    cfg_path: []const u8,
+    diag: *Diagnostic,
+) !?[]u16 {
+    const val = obj.get("remind") orelse return null;
+    if (val == .null) return null;
+    if (val != .array) {
+        diag.set(allocator, "Invalid config ({s}): \"remind\" must be an array of integers between 0 and {d}.", .{ cfg_path, rec.max_remind_days });
+        return error.InvalidConfig;
+    }
+    if (val.array.items.len == 0) {
+        return try allocator.alloc(u16, 0);
+    }
+
+    const tmp = try allocator.alloc(u16, val.array.items.len);
+    defer allocator.free(tmp);
+
+    for (val.array.items, 0..) |item, i| {
+        if (item != .integer or item.integer < 0 or item.integer > rec.max_remind_days) {
+            diag.set(allocator, "Invalid config ({s}): \"remind\" entries must be integers between 0 and {d}.", .{ cfg_path, rec.max_remind_days });
+            return error.InvalidConfig;
+        }
+        tmp[i] = @intCast(item.integer);
+    }
+
+    const deduped = rec.sortAndDedupeRemind(tmp);
+    return try allocator.dupe(u16, deduped);
+}
+
 fn parseConfigFields(
     allocator: std.mem.Allocator,
     obj: std.json.ObjectMap,
@@ -68,6 +104,8 @@ fn parseConfigFields(
         }
         cfg.currency = try allocator.dupe(u8, cur);
     }
+
+    cfg.remind = try parseOptionalRemind(allocator, obj, cfg_path, diag);
 
     return cfg;
 }

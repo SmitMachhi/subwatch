@@ -49,7 +49,7 @@ const help_text =
     \\  subwatch -add -id <slug> -name <name> -price <num> -cycle <monthly|yearly|weekly|days> [-every <int>] -next <YYYY-MM-DD> -account <email> [-currency <code>] [-domain <host>] [-icon <path>] [-color <#hex>] [-json] [-data <path>]
     \\  subwatch -set -id <slug> [-name ...] [-price ...] [-currency ...] [-cycle ...] [-every ...] [-next ...] [-account ...] [-icon ...] [-color ...] [-json] [-data <path>]
     \\  subwatch -rm -id <slug> [-json] [-data <path>]
-    \\  subwatch -due [-date YYYY-MM-DD] [-account <email|local|all>] [-json] [-data <path>]
+    \\  subwatch -due [-date YYYY-MM-DD] [-account <email|local|all>] [-remind <days>] [-json] [-data <path>]
     \\  subwatch -html [-highlight <id>] [-month YYYY-MM] [-account <email|local|all>] [-today YYYY-MM-DD] [-o <out.html>] [-data <path>]
     \\  subwatch -shot [-highlight <id>] [-month YYYY-MM] [-account <email|local|all>] [-today YYYY-MM-DD] [-o <out.png>] [-browser <path>] [-data <path>]
     \\  subwatch -icon -id <slug> [-domain <host>] [-name <name>] [-json] [-data <path>]
@@ -58,9 +58,12 @@ const help_text =
     \\
     \\Behavior & limits:
     \\  - Default data path: $XDG_DATA_HOME/subwatch/subscriptions.json (fallback ~/.local/share/subwatch/subscriptions.json).
-    \\  - Optional config.json next to the data file sets "timezone" and "currency".
+    \\  - Optional config.json next to the data file sets "timezone", "currency", and "remind".
     \\  - Timezone resolution: config.json -> $TZ -> system timezone -> UTC (warns on stderr if falling back to UTC).
     \\  - Default currency when config.json omits "currency": USD.
+    \\  - -due checks charges matching configured or overridden lead days.
+    \\  - config.json "remind" defaults to [0, 1] (integers 0..365; [] turns off alerts).
+    \\  - -remind overrides config.json for one -due run (comma-separated 0..365; "" turns off alerts).
     \\  - -list/-due/-html/-shot fail on unknown -account or -highlight values; -account accepts full email, unambiguous local part (case-insensitive), or "all".
     \\  - -add/-set require an email-shaped -account and warn on stderr if the email is new.
     \\  - -add fetches a local icon outside the lock (site -> google -> letter); fetch failures warn and save without an icon.

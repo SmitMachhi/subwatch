@@ -4,3 +4,4 @@ shots/
 *.png
 *.tmp
 *.lock
+__pycache__/

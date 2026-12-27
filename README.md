@@ -41,11 +41,14 @@ An optional `config.json` next to `subscriptions.json` sets defaults:
 ```json
 {
   "timezone": "America/New_York",
-  "currency": "USD"
+  "currency": "USD",
+  "remind": [0, 1]
 }
 ```
 
 Timezone resolution checks `config.json`, then `$TZ`, then `/etc/localtime`, and falls back to `UTC` if none resolves. Default currency on `-add` comes from `config.json` (or `USD` if unset).
+
+The `remind` field lists whole days before a charge that trigger alerts (`0` = day of charge, max `365`). When absent or `null`, it defaults to `[0, 1]`. Values sort ascending and deduplicate (for example `[7, 1, 7]` becomes `[1, 7]`). An empty array `[]` disables alerts (`"alerts": []`). Non-arrays, non-integers, floats, negatives, and values above `365` fail with an error. Pass `-remind <days>` on `-due` to override `config.json` for one run. SubWatch is a stateless CLI, so `config.json` omits any schedule time (no `remindAt` field). The daily run time lives in the caller's scheduler.
 
 ## For agents
 
@@ -88,11 +91,32 @@ subwatch -list -account user -month 2027-02 -json
 
 #### Check due dates (`-due`)
 
-Show charges falling on a date and the next day. Optional flags: `-date YYYY-MM-DD`, `-account <email|local|all>`, `-json`, `-data <path>`. With `-json`, output is `{"today": [...], "tomorrow": [...]}` where each item contains `id`, `name`, `price`, `date`, and `account`.
+Show charges matching the configured reminder days from a target date. Optional flags: `-date YYYY-MM-DD`, `-account <email|local|all>`, `-remind <days>`, `-json`, `-data <path>`. `-remind 0,1,7` overrides `config.json` `"remind"` for one run (`-remind ""` disables alerts for that run). Alerts sort by date ascending, then name, then id. Human output phrases each alert as `today`, `tomorrow`, or `in 7 days`.
+
+With `-json`, output uses `date`, `remind`, and `alerts`:
+
+```json
+{
+  "date": "2027-01-14",
+  "remind": [0, 1],
+  "alerts": [
+    {
+      "id": "music-cloud",
+      "name": "Music Cloud",
+      "price": 12.99,
+      "currency": "USD",
+      "date": "2027-01-15",
+      "daysUntil": 1,
+      "account": "user@example.com"
+    }
+  ]
+}
+```
 
 ```bash
 subwatch -due
 subwatch -due -date 2027-01-14 -account user -json
+subwatch -due -remind 0,1,7 -json
 ```
 
 #### Add a subscription (`-add`)
@@ -167,9 +191,12 @@ mkdir -p /tmp/subwatch-demo
 cp examples/subscriptions.example.json /tmp/subwatch-demo/subscriptions.json
 subwatch -list -data /tmp/subwatch-demo/subscriptions.json
 subwatch -due -date 2027-01-14 -json -data /tmp/subwatch-demo/subscriptions.json
+subwatch -due -date 2027-01-14 -remind 0,1,7 -data /tmp/subwatch-demo/subscriptions.json
 subwatch -set -id spotify -price 12.49 -data /tmp/subwatch-demo/subscriptions.json
 subwatch -shot -highlight netflix -month 2027-01 -today 2027-01-14 -o /tmp/subwatch-demo/netflix.png -data /tmp/subwatch-demo/subscriptions.json
 ```
+
+In `-due -json`, each match appears under `alerts` with `daysUntil` and `currency`. In plain text, `-due` prints `today`, `tomorrow`, or `in 7 days`.
 
 ### Schema and recurrence
 
@@ -205,6 +232,7 @@ Common errors:
 
 - Zero actions or multiple actions.
 - Unknown flag, duplicate flag, missing flag value, or flag invalid for the chosen action.
+- Invalid `-remind` flag or invalid `config.json` `"remind"` value (non-array, non-integer, float, negative, or above `365`).
 - Invalid date, month, price, currency, cycle, id, color, or account email.
 - Unknown or ambiguous `-account` on `-list`, `-due`, `-html`, or `-shot`.
 - Unknown `-highlight` id, or an id outside the selected `-account`.
@@ -234,7 +262,7 @@ Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the verifi
 - `scripts/e2e.sh`: end-to-end suite in temporary directories. Covers CLI lifecycle, recurrence math, validation errors, lock and concurrency cases, icons, `-html`, and `-shot`. Also invokes `scripts/check-size.sh`.
 - `scripts/check-size.sh`: enforces `<= 200` lines per file, `<= 50` lines per function, and no Zig `test` blocks across `build.zig`, `src/`, and `scripts/`.
 - `scripts/e2e-visual.sh`: visual parity check comparing `-shot` output against reference PNG baselines with ImageMagick `compare -metric AE`. Pass `--baseline <dir>` and `--data <path>`, or set `SUBWATCH_BASELINE_DIR` and `SUBWATCH_BASELINE_DATA`. Defaults use `--max-ae 50000`, `--max-fuzz25-ae 5000`, and `--today 2026-12-27`. Pass `SUBWATCH_MAX_AE=0 SUBWATCH_MAX_FUZZ25_AE=0` for strict same-version Chromium checks. Skips if the baseline directory is missing or the data path is unset.
-- `scripts/parity.sh`: optional Node comparison script for CLI JSON output. Pass `--real-data <path>`, `--node <path>`, `--zig <path>`, or `--tz <iana>`.
+- `scripts/parity.sh`: optional Node comparison script for CLI JSON output. Maps Zig `alerts` with `daysUntil` `0` and `1` to old Node `today` and `tomorrow` keys. Pass `--real-data <path>`, `--node <path>`, `--zig <path>`, or `--tz <iana>`.
 
 ```bash
 ./scripts/e2e.sh
@@ -247,16 +275,16 @@ Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the verifi
 
 - `build.zig`: Zig 0.17.1 build configuration
 - `src/main.zig`: executable entrypoint
-- `src/cli.zig` and `src/cli/`: thin facade and focused submodules for flag parsing, validation, help text, and command dispatch
+- `src/cli.zig` and `src/cli/`: thin facade and focused submodules for flag parsing, validation, help text, and command dispatch (including `src/cli/remind.zig`)
 - `src/data.zig` and `src/data/`: thin facade and focused submodules for config load, JSON validation, atomic save, `-init`, and file locking
 - `src/recurrence.zig` and `src/recurrence/`: thin facade and focused submodules for date, timezone, account, recurrence math, and report builders
 - `src/icon.zig` and `src/icon/`: thin facade and focused submodules for icon lookup, magic-byte inspection, file writes, and cleanup
 - `src/render.zig` and `src/render/`: thin facade and focused submodules for static HTML rendering, browser discovery, CDP client, and screenshot capture
 - `src/styles/*.css`: 8 CSS section files concatenated and embedded at compile time
 - `examples/subscriptions.example.json`: fake sample subscription data
-- `scripts/e2e.sh` and `scripts/e2e/`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite with modular helpers
+- `scripts/e2e.sh` and `scripts/e2e/`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite with modular helpers (including `scripts/e2e/due.sh`)
 - `scripts/check-size.sh` and `scripts/check-size/`: file length (`<= 200` lines), function length (`<= 50` lines), and Zig `test`-block checker
 - `scripts/e2e-visual.sh` and `scripts/visual/`: visual parity check against reference PNG baselines via ImageMagick `compare`
-- `scripts/parity.sh` and `scripts/parity/`: optional Node comparison script, runner, and edge fixture
+- `scripts/parity.sh` and `scripts/parity/`: optional Node comparison script, runner, `due_norm.py`, and edge fixture
 - `SKILL.md`: agent skill instructions
 - `LICENSE`: MIT license

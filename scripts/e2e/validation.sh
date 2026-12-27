@@ -100,10 +100,44 @@ test_config_errors() {
   assert_error "config.json malformed JSON" -list -data "$cfg_dir/subscriptions.json"
 }
 
+test_remind_errors() {
+  local cfg_dir="$TMPDIR_ROOT/badcfg-remind"
+  mkdir -p "$cfg_dir"
+  printf '[]\n' > "$cfg_dir/subscriptions.json"
+
+  assert_error "invalid -remind negative" -due -remind -1
+  assert_error "invalid -remind > 365" -due -remind 366
+  assert_error "invalid -remind float" -due -remind 1.5
+  assert_error "invalid -remind non-numeric" -due -remind abc
+  assert_error "invalid -remind empty middle item" -due -remind 1,,2
+  assert_error "invalid -remind trailing comma" -due -remind 1,
+  assert_error "invalid -remind leading comma" -due -remind ,1
+  assert_error "invalid -remind lone comma" -due -remind ,
+  assert_error "disallowed -remind with -list" -list -remind 0
+  assert_error "disallowed -remind with -html" -html -remind 0
+  assert_error "disallowed -remind with -shot" -shot -remind 0
+
+  printf '{"remind":"0,1"}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind non-array" -due -data "$cfg_dir/subscriptions.json"
+  printf '{"remind":[-1]}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind negative" -due -data "$cfg_dir/subscriptions.json"
+  printf '{"remind":[366]}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind > 365" -due -data "$cfg_dir/subscriptions.json"
+  printf '{"remind":[1.5]}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind float" -due -data "$cfg_dir/subscriptions.json"
+  printf '{"remind":["1"]}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind string element" -due -data "$cfg_dir/subscriptions.json"
+  printf '{"remind":[true]}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind bool element" -due -data "$cfg_dir/subscriptions.json"
+  printf '{"remind":[null]}\n' > "$cfg_dir/config.json"
+  assert_error "config.json remind null element" -due -data "$cfg_dir/subscriptions.json"
+}
+
 run_validation_group() {
   test_flag_errors
   test_value_errors
   test_duplicate_and_missing
   test_schema_errors
   test_config_errors
+  test_remind_errors
 }

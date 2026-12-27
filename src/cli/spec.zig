@@ -53,6 +53,7 @@ pub const Flag = enum {
     color,
     month,
     date,
+    remind,
     today,
     highlight,
     o,
@@ -75,6 +76,7 @@ pub const Flag = enum {
             .color => "-color",
             .month => "-month",
             .date => "-date",
+            .remind => "-remind",
             .today => "-today",
             .highlight => "-highlight",
             .o => "-o",
@@ -124,7 +126,7 @@ pub fn isAllowedFlag(action: Action, flag: Flag) bool {
             else => false,
         },
         .due => switch (flag) {
-            .date, .account, .json, .data => true,
+            .date, .account, .remind, .json, .data => true,
             else => false,
         },
         .add => switch (flag) {

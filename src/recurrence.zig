@@ -28,6 +28,8 @@ pub const AccountSubtotal = types.AccountSubtotal;
 pub const ListReport = types.ListReport;
 pub const DueItem = types.DueItem;
 pub const DueReport = types.DueReport;
+pub const max_remind_days = types.max_remind_days;
+pub const default_remind_days = types.default_remind_days;
 pub const AccountResolution = account.AccountResolution;
 pub const TodayResult = tz.TodayResult;
 
@@ -59,5 +61,6 @@ pub const resolveAccountQuery = account.resolveAccountQuery;
 pub const accountColorIndex = account.accountColorIndex;
 
 // Report builders
+pub const sortAndDedupeRemind = due_report.sortAndDedupeRemind;
 pub const buildListReport = list_report.buildListReport;
 pub const buildDueReport = due_report.buildDueReport;

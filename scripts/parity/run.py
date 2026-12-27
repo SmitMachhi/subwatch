@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 
+from due_norm import normalize_zig_due
+
 EDGE_DATES = sorted({
     "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05",
     "2026-01-28", "2026-01-29", "2026-01-30", "2026-01-31",
@@ -85,8 +87,12 @@ def check_due(node_bin, zig_bin, zig_env, workers, target_path, dates, label):
             jz = json.loads(rz.stdout)
         except json.JSONDecodeError as e:
             return (d, False, f"json decode error: {e}", exact)
-        if canonicalize(jn) != canonicalize(jz):
-            return (d, False, f"node={jn} zig={jz}", exact)
+        try:
+            jz_norm = normalize_zig_due(jz, d)
+        except ValueError as e:
+            return (d, False, f"invalid zig due shape: {e}", exact)
+        if canonicalize(jn) != canonicalize(jz_norm):
+            return (d, False, f"node={jn} zig={jz_norm}", exact)
         return (d, True, "", exact)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:

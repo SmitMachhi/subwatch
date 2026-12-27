@@ -1,8 +1,10 @@
-//! Two-day `DueReport` builder for charges due today and tomorrow.
+//! Configurable `DueReport` builder for charges due on requested day offsets.
 //!
 //! Usage notes:
-//! - Returned `DueReport` owns its slices while inner strings borrow from
-//!   `subs` or `default_currency`. Keep inputs alive until `deinit`.
+//! - Returned `DueReport` owns `remind` and `alerts`; inner strings borrow from
+//!   `subs`. Keep inputs alive until `deinit`.
+//! - `remind_days` is copied, sorted ascending, and deduplicated. Bounds
+//!   validation against `max_remind_days` is the caller's job.
 
 const std = @import("std");
 const types = @import("types.zig");
@@ -15,77 +17,75 @@ const Subscription = types.Subscription;
 const DueItem = types.DueItem;
 const DueReport = types.DueReport;
 
-const DueAccum = struct {
-    today: std.ArrayList(DueItem) = .empty,
-    tomorrow: std.ArrayList(DueItem) = .empty,
-
-    fn deinit(self: *DueAccum, allocator: std.mem.Allocator) void {
-        self.today.deinit(allocator);
-        self.tomorrow.deinit(allocator);
+/// Sorts `items` ascending and removes duplicates in place.
+pub fn sortAndDedupeRemind(items: []u16) []u16 {
+    if (items.len <= 1) return items;
+    std.mem.sort(u16, items, {}, std.sort.asc(u16));
+    var out_len: usize = 1;
+    for (items[1..]) |val| {
+        if (val != items[out_len - 1]) {
+            items[out_len] = val;
+            out_len += 1;
+        }
     }
-};
+    return items[0..out_len];
+}
+
+fn normalizeRemind(allocator: std.mem.Allocator, remind_days: []const u16) ![]u16 {
+    if (remind_days.len == 0) return allocator.alloc(u16, 0);
+    const scratch = try allocator.dupe(u16, remind_days);
+    const unique = sortAndDedupeRemind(scratch);
+    if (unique.len == scratch.len) return scratch;
+    defer allocator.free(scratch);
+    return allocator.dupe(u16, unique);
+}
 
 fn dueItemLessThan(_: void, a: DueItem, b: DueItem) bool {
-    return account.compareNames(a.name, b.name) == .lt;
+    const date_order = a.date.order(b.date);
+    if (date_order != .eq) return date_order == .lt;
+    const name_order = account.compareNames(a.name, b.name);
+    if (name_order != .eq) return name_order == .lt;
+    return account.compareNames(a.id, b.id) == .lt;
 }
 
-fn appendMatchingDueItems(
+fn collectDueAlerts(
     allocator: std.mem.Allocator,
-    accum: *DueAccum,
-    sub: Subscription,
-    item_acct: ?[]const u8,
-    year: i32,
-    month: u8,
-    target_date: ?Date,
-    tomorrow: ?Date,
-) !void {
-    const dates = try schedule.datesInMonth(allocator, sub, year, month);
-    defer allocator.free(dates);
-
-    for (dates) |d| {
-        const item: DueItem = .{
-            .id = sub.id,
-            .name = sub.name,
-            .price = sub.price,
-            .date = d,
-            .account = item_acct,
-        };
-        if (target_date) |td| {
-            if (d.eql(td)) {
-                try accum.today.append(allocator, item);
-                continue;
-            }
-        }
-        if (tomorrow) |tmr| {
-            if (d.eql(tmr)) try accum.tomorrow.append(allocator, item);
-        }
-    }
-}
-
-fn collectDueItems(
-    allocator: std.mem.Allocator,
-    accum: *DueAccum,
     subs: []const Subscription,
     target_date: Date,
-    tomorrow: Date,
     resolved_account: ?[]const u8,
-) !void {
-    const same_month = (tomorrow.year == target_date.year and tomorrow.month == target_date.month);
-    const tmr_same: ?Date = if (same_month) tomorrow else null;
+    remind: []const u16,
+) ![]DueItem {
+    var alerts: std.ArrayList(DueItem) = .empty;
+    errdefer alerts.deinit(allocator);
 
+    const target_day = calendar.dateToEpochDays(target_date);
     for (subs) |sub| {
         const acct_norm = account.normalizeAccount(sub.account);
         if (resolved_account) |rf| {
             if (!std.ascii.eqlIgnoreCase(acct_norm, rf)) continue;
         }
+        const anchor = calendar.parseIsoDate(sub.next_charge) orelse continue;
+        const anchor_day = calendar.dateToEpochDays(anchor);
         const item_acct: ?[]const u8 = if (acct_norm.len == 0) null else acct_norm;
-        try appendMatchingDueItems(allocator, accum, sub, item_acct, target_date.year, target_date.month, target_date, tmr_same);
-        if (!same_month) {
-            try appendMatchingDueItems(allocator, accum, sub, item_acct, tomorrow.year, tomorrow.month, null, tomorrow);
+
+        for (remind) |offset| {
+            const cand_day = target_day + @as(i64, offset);
+            const cand = calendar.epochDaysToDate(cand_day);
+            if (!schedule.occursOnDay(sub.cycle, sub.interval_days, anchor, anchor_day, cand, cand_day)) continue;
+            try alerts.append(allocator, .{
+                .id = sub.id,
+                .name = sub.name,
+                .price = sub.price,
+                .currency = sub.currency,
+                .date = cand,
+                .days_until = offset,
+                .account = item_acct,
+            });
         }
     }
-    std.mem.sort(DueItem, accum.today.items, {}, dueItemLessThan);
-    std.mem.sort(DueItem, accum.tomorrow.items, {}, dueItemLessThan);
+
+    std.mem.sort(DueItem, alerts.items, {}, dueItemLessThan);
+    return alerts.toOwnedSlice(allocator);
 }
 
 pub fn buildDueReport(
@@ -93,29 +93,24 @@ pub fn buildDueReport(
     subs: []const Subscription,
     target_date: Date,
     account_filter: ?[]const u8,
-    default_currency: []const u8,
+    remind_days: []const u16,
 ) !DueReport {
+    const remind = try normalizeRemind(allocator, remind_days);
+    errdefer allocator.free(remind);
+
     const accounts = try account.orderedAccounts(allocator, subs);
     defer allocator.free(accounts);
 
     const resolved_account = schedule.resolveFilterAccount(accounts, account_filter);
-    const tomorrow = calendar.addDays(target_date, 1);
-    const currency = schedule.primaryCurrency(subs, resolved_account, default_currency);
-
-    var accum: DueAccum = .{};
-    errdefer accum.deinit(allocator);
-    try collectDueItems(allocator, &accum, subs, target_date, tomorrow, resolved_account);
-
-    const today_items = try accum.today.toOwnedSlice(allocator);
-    errdefer allocator.free(today_items);
-    const tomorrow_items = try accum.tomorrow.toOwnedSlice(allocator);
+    const alerts = if (remind.len == 0)
+        try allocator.alloc(DueItem, 0)
+    else
+        try collectDueAlerts(allocator, subs, target_date, resolved_account, remind);
 
     return .{
         .date = target_date,
-        .tomorrow = tomorrow,
         .account = resolved_account,
-        .currency = currency,
-        .today = today_items,
-        .tomorrow_items = tomorrow_items,
+        .remind = remind,
+        .alerts = alerts,
     };
 }

@@ -43,7 +43,7 @@ pub fn parseNameFlag(allocator: Allocator, raw: []const u8, diag: *Diagnostic) !
     return trimmed;
 }
 
-fn isDecimalDigits(s: []const u8) bool {
+pub fn isDecimalDigits(s: []const u8) bool {
     if (s.len == 0) return false;
     for (s) |c| {
         if (!std.ascii.isDigit(c)) return false;

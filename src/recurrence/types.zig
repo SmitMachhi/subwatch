@@ -3,8 +3,8 @@
 //! Usage notes:
 //! - Pure types with no global state; only `std` is imported.
 //! - Report types own their outer slices while inner string fields borrow
-//!   from input subscriptions or `default_currency`. Keep inputs alive until
-//!   `deinit` is called.
+//!   from input subscriptions or `default_currency` (for `ListReport`). Keep
+//!   inputs alive until `deinit` is called.
 //! - `Diagnostic.set` frees any previous message before allocating the new
 //!   one; call `Diagnostic.deinit` when done.
 
@@ -133,26 +133,29 @@ pub const ListReport = struct {
     }
 };
 
+pub const max_remind_days: u16 = 365;
+pub const default_remind_days = [_]u16{ 0, 1 };
+
 pub const DueItem = struct {
     id: []const u8,
     name: []const u8,
     price: f64,
+    currency: []const u8,
     date: Date,
+    days_until: u16,
     account: ?[]const u8,
 };
 
 pub const DueReport = struct {
     date: Date,
-    tomorrow: Date,
     account: ?[]const u8,
-    currency: []const u8,
-    today: []DueItem,
-    tomorrow_items: []DueItem,
+    remind: []u16,
+    alerts: []DueItem,
 
     pub fn deinit(self: *DueReport, allocator: std.mem.Allocator) void {
-        allocator.free(self.today);
-        allocator.free(self.tomorrow_items);
-        self.today = &.{};
-        self.tomorrow_items = &.{};
+        allocator.free(self.remind);
+        allocator.free(self.alerts);
+        self.remind = &.{};
+        self.alerts = &.{};
     }
 };

@@ -12,8 +12,30 @@ const types = @import("types.zig");
 const calendar = @import("calendar.zig");
 const account = @import("account.zig");
 
+const Cycle = types.Cycle;
 const Date = types.Date;
 const Subscription = types.Subscription;
+
+/// Pure zero-allocation predicate matching `datesInMonth` semantics.
+pub fn occursOnDay(
+    cycle: Cycle,
+    interval_days: ?u32,
+    anchor: Date,
+    anchor_day: i64,
+    cand: Date,
+    cand_day: i64,
+) bool {
+    return switch (cycle) {
+        .monthly => cand.day == @min(anchor.day, calendar.daysInMonth(cand.year, cand.month)),
+        .yearly => cand.month == anchor.month and cand.day == @min(anchor.day, calendar.daysInMonth(cand.year, cand.month)),
+        .weekly => @mod(cand_day - anchor_day, 7) == 0,
+        .days => blk: {
+            const step = interval_days orelse break :blk false;
+            if (step < 1) break :blk false;
+            break :blk @mod(cand_day - anchor_day, @as(i64, step)) == 0;
+        },
+    };
+}
 
 fn fixedIntervalDatesInMonth(
     allocator: std.mem.Allocator,
