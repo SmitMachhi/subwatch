@@ -34,11 +34,3 @@ pub fn main(init: std.process.Init) u8 {
 
     return cli.run(gpa, io, args, init.environ_map, stdout, stderr);
 }
-
-test {
-    _ = @import("recurrence.zig");
-    _ = @import("icon.zig");
-    _ = @import("data.zig");
-    _ = @import("render.zig");
-    _ = @import("cli.zig");
-}

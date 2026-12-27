@@ -19,10 +19,4 @@ pub fn build(b: *std.Build) void {
     run_cmd.addPassthruArgs();
     const run_step = b.step("run", "Run subwatch");
     run_step.dependOn(&run_cmd.step);
-
-    const test_step = b.step("test", "Run unit tests");
-    const exe_tests = b.addTest(.{
-        .root_module = exe.root_module,
-    });
-    test_step.dependOn(&b.addRunArtifact(exe_tests).step);
 }

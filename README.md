@@ -1,6 +1,6 @@
 # SubWatch
 
-SubWatch tracks recurring subscriptions in one local JSON file (`subscriptions.json`). It ships as a single zero-dependency Zig binary with commands for listing charges, checking due dates, editing rows, building static HTML calendars, and taking PNG screenshots.
+SubWatch tracks recurring subscriptions in one local JSON file (`subscriptions.json`). It ships as a single zero-dependency Zig binary. Commands list charges, check due dates, edit rows, render static HTML calendars, and capture PNG screenshots.
 
 ## Quick start
 
@@ -139,7 +139,11 @@ subwatch -html -month 2027-01 -today 2027-01-14 -account user -highlight netflix
 
 #### Capture a screenshot (`-shot`)
 
-Render the static HTML page in headless Chromium and save a 2x PNG. Prints the output path on stdout. Browser discovery checks `-browser <path>`, then `SUBWATCH_BROWSER`, then `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`). Optional flags: `-highlight <id>`, `-month YYYY-MM`, `-account <email|local|all>`, `-today YYYY-MM-DD`, `-o <out.png>`, `-browser <path>`, `-data <path>`.
+Render the static HTML page in headless Chrome or Chromium over the local Chrome DevTools Protocol (CDP). SubWatch starts the browser with `--remote-debugging-port=0` on loopback. It captures 1280x800 CSS pixels at 2x device scale factor using `captureBeyondViewport` for full-page height. The CDP client uses only the Zig standard library. Prints the output path on stdout.
+
+Browser discovery checks `-browser <path>`, then `SUBWATCH_BROWSER`, then `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`). If none is found, `-shot` prints one error line and exits `1`.
+
+Optional flags: `-highlight <id>`, `-month YYYY-MM`, `-account <email|local|all>`, `-today YYYY-MM-DD`, `-o <out.png>`, `-browser <path>`, `-data <path>`.
 
 ```bash
 subwatch -shot
@@ -213,13 +217,29 @@ Common errors:
 
 ### Honest limits
 
-- Write locking uses `O_CREAT | O_EXCL` on `<data>.lock`. That is atomic on local filesystems (ext4, tmpfs, APFS). Some network filesystems like older NFS do not guarantee it. Stale lock recovery checks if the recorded PID is alive on the same host; OS PID reuse can make an abandoned lock look live. Corrupt or unreadable locks wait 10 seconds (mtime) before removal.
-- Atomic saves write a sibling temp file, call `fsync`, rename over `subscriptions.json`, and call `fsync` on the parent directory (ignoring unsupported-fsync errors on special filesystems). Icon files write to a sibling temp file and rename without `fsync`.
+- Write locking uses `O_CREAT | O_EXCL` on `<data>.lock`. That is atomic on local filesystems (ext4, tmpfs, APFS), not on older NFS. Stale lock recovery checks if the recorded PID is alive on the same host. OS PID reuse can make an abandoned lock look live. Corrupt or unreadable locks wait 10 seconds (mtime) before removal.
+- Atomic saves write a sibling temp file, call `fsync`, rename over `subscriptions.json`, and call `fsync` on the parent directory. Special filesystems that reject `fsync` ignore that error. Icon files write to a sibling temp file and rename without `fsync`.
 - Generated HTML from `-html` contains zero JavaScript. It is a static snapshot for the chosen month, date, account, and highlight. Interactive switching requires running the CLI again.
-- Screenshots run headless Chromium against the static HTML file without JS execution, so `-shot` does not run browser `pageerror`, `console.error`, or horizontal overflow checks. It renders at 2x scale using the discovered Chrome or Chromium binary.
-- Timezone resolution checks `config.json`, `$TZ`, and `/etc/localtime`. When a timezone file cannot be read or parsed, SubWatch falls back to `UTC` (and notes it when relevant).
+- `-shot` drives headless Chrome or Chromium over local CDP (`--remote-debugging-port=0` on loopback) with only the Zig standard library. It renders 1280x800 CSS pixels at 2x device scale factor and sets `captureBeyondViewport` for full-page height.
+- Layout matches across Chromium versions. Minor subpixel font rendering differences can appear between Chrome or Chromium builds.
+- Because the HTML has zero JavaScript, `-shot` does not run browser `pageerror`, `console.error`, or horizontal overflow checks.
+- Timezone resolution checks `config.json`, `$TZ`, and `/etc/localtime`. When a timezone file cannot be read or parsed, SubWatch falls back to `UTC`.
 - Totals sum raw numeric prices with no FX conversion. Mixed-currency files format totals with the first matching row's currency.
-- Icon lookups try the target site (`<link>` tags, `/apple-touch-icon.png`, `/favicon.*`), then Google favicon (`sz=256`, skipping 16x16 globes), then a local 64x64 letter-tile SVG. There is no bundled `simple-icons` database. Network requests time out and may fail offline. On `-add`, a failed icon fetch saves the row with `icon: ""` and prints a warning.
+- Icon lookups check the target site (`<link>` tags, `/apple-touch-icon.png`, `/favicon.*`), then Google favicon (`sz=256`, skipping 16x16 globes), then a local 64x64 letter-tile SVG. There is no bundled `simple-icons` database. Network requests time out and can fail offline. On `-add`, a failed icon fetch saves the row with `icon: ""` and prints a warning.
+
+### Verification
+
+Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the end-to-end scripts:
+
+- `scripts/e2e.sh`: end-to-end suite in temporary directories. Covers CLI lifecycle, recurrence math, validation errors, lock and concurrency cases, icons, `-html`, and `-shot`.
+- `scripts/e2e-visual.sh`: visual parity check comparing `-shot` output against reference PNG baselines with ImageMagick `compare -metric AE`. Pass `--baseline <dir>` and `--data <path>`, or set `SUBWATCH_BASELINE_DIR` and `SUBWATCH_BASELINE_DATA`. Defaults use `--max-ae 50000`, `--max-fuzz25-ae 5000`, and `--today 2026-12-27`. Pass `SUBWATCH_MAX_AE=0 SUBWATCH_MAX_FUZZ25_AE=0` for strict same-version Chromium checks. Skips if the baseline directory is missing or the data path is unset.
+- `scripts/parity.sh`: optional Node comparison script for CLI JSON output. Pass `--real-data <path>`, `--node <path>`, `--zig <path>`, or `--tz <iana>`.
+
+```bash
+./scripts/e2e.sh
+./scripts/e2e-visual.sh --baseline /path/to/baselines --data /path/to/subscriptions.json
+./scripts/parity.sh --real-data examples/subscriptions.example.json
+```
 
 ### Repo layout
 
@@ -229,10 +249,11 @@ Common errors:
 - `src/data.zig`: config load, JSON validation, atomic save, `-init`, and file locking
 - `src/recurrence.zig`: date, timezone, account, recurrence math, and report builders
 - `src/icon.zig`: icon lookup, magic-byte inspection, file writes, and cleanup
-- `src/render.zig`: static HTML renderer, browser discovery, and screenshot capture
+- `src/render.zig`: static HTML renderer, browser discovery, CDP client, and screenshot capture
 - `src/styles.css`: stylesheet embedded into generated HTML
 - `examples/subscriptions.example.json`: fake sample subscription data
-- `scripts/parity.sh`: Node vs Zig JSON parity suite
-- `scripts/e2e.sh`: end-to-end CLI and concurrent-add test script
+- `scripts/e2e.sh`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite
+- `scripts/e2e-visual.sh`: visual parity check against reference PNG baselines via ImageMagick `compare`
+- `scripts/parity.sh`: optional Node comparison script
 - `SKILL.md`: agent skill instructions
 - `LICENSE`: MIT license

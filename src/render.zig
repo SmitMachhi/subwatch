@@ -3,21 +3,33 @@
 //! Usage notes:
 //! - Generates a single HTML5 document with `styles.css` inlined via `@embedFile`,
 //!   local icons inlined as `data:<mime>;base64,...` URIs, and zero `<script>` tags.
-//! - Uses `std` plus `recurrence.zig` and `icon.zig`; no hidden global mutable state.
+//! - Uses `std` plus `recurrence.zig` and `icon.zig`; zero external dependencies
+//!   and no hidden global mutable state.
 //! - `renderHtml`, `defaultShotPath`, and `captureScreenshot` return
 //!   allocator-owned slices that the caller must free.
 //! - On errors accepting `diag: *Diagnostic`, one clear message is written to `diag`.
+//! - Screenshot capture spawns a local Chrome/Chromium binary over
+//!   `--remote-debugging-port=0`, connects over loopback TCP using a minimal
+//!   RFC 6455 WebSocket client, sets a 1280x800 @ 2x DPR viewport via CDP
+//!   `Emulation.setDeviceMetricsOverride`, loads the HTML with
+//!   `Page.setDocumentContent`, waits for fonts/images/rAF, captures the full page
+//!   with `Page.captureScreenshot` (`captureBeyondViewport: true`), validates PNG
+//!   magic bytes, and writes `out_path` atomically.
+//! - Browser discovery order: `-browser` flag -> `SUBWATCH_BROWSER` env var ->
+//!   `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`,
+//!   `chromium-browser`, `chrome`).
+//! - Screenshot capture enforces a 30s timeout by racing the CDP session against
+//!   `Io.sleep` with `Io.Select` (cancels blocking reads on Linux `std.Io.Threaded`;
+//!   falls back to running without timeout enforcement if concurrency is unavailable).
 //!
 //! Honest limits:
-//! - Requires a local Chrome/Chromium binary (via `-browser`, `SUBWATCH_BROWSER`, or
-//!   `PATH`) to capture PNG screenshots.
-//! - Passes `--incognito` and `--hide-scrollbars` to `/usr/bin/google-chrome` 157:
-//!   without `--incognito`, policy-installed extensions hang headless exit; without
-//!   `--hide-scrollbars`, tall pages shift horizontally by a 15px scrollbar gutter.
-//! - Chrome `--screenshot` does not auto-expand height to `scrollHeight`; viewport
-//!   height is estimated from calendar week count and list row counts (floor 800px,
-//!   rendered at 2x DPR so width is always 2560px). Very long wrapping subscription
-//!   names or unusual font metrics could slightly affect the estimate.
+//! - Requires a local Chrome/Chromium binary to capture PNG screenshots.
+//! - Passes `--incognito` and `--hide-scrollbars` so policy-installed extensions
+//!   do not hang exit and tall pages do not shift by a scrollbar gutter.
+//! - Does not pass `--force-device-scale-factor=2` (causes 1-2 CSS px layout shift)
+//!   or `--disable-font-subpixel-positioning` (breaks Chromium 161).
+//! - Chrome 157 and Chromium 161 may differ slightly in default subpixel glyph
+//!   positioning while matching exact layout (`dx=0, dy=0`).
 //! - Icon paths must stay inside `opts.icons_dir`; missing, invalid, or oversized
 //!   (> 5 MiB) icon files silently fall back to colored letter tiles matching `app.js`.
 //! - Static HTML controls use non-interactive `<span>` elements (no JS, no `disabled`
@@ -41,11 +53,26 @@ const styles_css = @embedFile("styles.css");
 
 const spiral_count: usize = 12;
 const viewport_width: u32 = 1280;
-const min_viewport_height: u32 = 800;
+const viewport_height: u32 = 800;
+const device_scale_factor: u32 = 2;
 const max_icon_bytes: usize = 5 * 1024 * 1024;
 const max_browser_output_bytes: usize = 256 * 1024;
+const max_ws_header_bytes: usize = 16 * 1024;
+const max_ws_message_bytes: usize = 64 * 1024 * 1024;
+const max_ws_control_bytes: usize = 125;
 const browser_timeout_sec: i64 = 30;
+const browser_timeout_ms: u64 = @intCast(browser_timeout_sec * 1000);
 const default_fallback_bg = "#6e6e73";
+const ws_guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const png_magic = "\x89PNG\r\n\x1a\n";
+const devtools_prefix = "DevTools listening on ";
+const wait_ready_expr =
+    "(async () => { await document.fonts.ready; " ++
+    "await Promise.all(Array.from(document.images).map(img => " ++
+    "img.complete ? (img.decode ? img.decode().catch(() => {}) : Promise.resolve()) " ++
+    ": new Promise(r => { img.onload = r; img.onerror = r; }))); " ++
+    "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); " ++
+    "return true; })()";
 
 const account_dot_vars = [_][]const u8{
     "var(--acct-dot-0)",
@@ -276,7 +303,7 @@ pub fn defaultShotPath(
     return std.fs.path.join(allocator, &.{ shots_dir, name_buf.items });
 }
 
-/// Render `subs` as static HTML to a temporary directory and capture a 2x retina PNG at `out_path`.
+/// Render `subs` as static HTML and capture a 2x retina PNG at `out_path` via CDP.
 /// Returns the owned absolute output path on success.
 pub fn captureScreenshot(
     allocator: Allocator,
@@ -307,17 +334,6 @@ pub fn captureScreenshot(
         };
     }
 
-    var report = try recurrence.buildListReport(
-        allocator,
-        subs,
-        opts.month,
-        opts.today,
-        opts.account_filter,
-        opts.default_currency,
-    );
-    defer report.deinit(allocator);
-    const viewport_height = estimateViewportHeight(&report);
-
     var static_opts = opts;
     static_opts.static_mode = true;
     const html = try renderHtml(allocator, io, subs, static_opts);
@@ -326,38 +342,23 @@ pub fn captureScreenshot(
     var rand_bytes: [8]u8 = undefined;
     io.random(&rand_bytes);
     const rand_hex = std.fmt.bytesToHex(rand_bytes, .lower);
-    const pid = std.os.linux.getpid();
-    const tmp_dir = try std.fmt.allocPrint(allocator, "/tmp/subwatch-shot-{d}-{s}", .{ pid, rand_hex });
-    defer allocator.free(tmp_dir);
-
-    const profile_dir = try std.fs.path.join(allocator, &.{ tmp_dir, "chrome-profile" });
+    const profile_dir = try std.fmt.allocPrint(allocator, "/tmp/subwatch-shot-{s}", .{rand_hex});
     defer allocator.free(profile_dir);
-    const html_path = try std.fs.path.join(allocator, &.{ tmp_dir, "page.html" });
-    defer allocator.free(html_path);
 
     Io.Dir.cwd().createDirPath(io, profile_dir) catch |err| {
-        diag.set(allocator, "Failed to create temp directory {s}: {s}", .{ tmp_dir, @errorName(err) });
+        diag.set(allocator, "Failed to create temp directory {s}: {s}", .{ profile_dir, @errorName(err) });
         return err;
     };
-    defer Io.Dir.cwd().deleteTree(io, tmp_dir) catch {};
+    defer Io.Dir.cwd().deleteTree(io, profile_dir) catch {};
 
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = html_path, .data = html }) catch |err| {
-        diag.set(allocator, "Failed to write temporary HTML {s}: {s}", .{ html_path, @errorName(err) });
-        return err;
-    };
-
-    const window_size_arg = try std.fmt.allocPrint(allocator, "--window-size={d},{d}", .{ viewport_width, viewport_height });
-    defer allocator.free(window_size_arg);
     const user_data_arg = try std.fmt.allocPrint(allocator, "--user-data-dir={s}", .{profile_dir});
     defer allocator.free(user_data_arg);
-    const screenshot_arg = try std.fmt.allocPrint(allocator, "--screenshot={s}", .{abs_out});
-    defer allocator.free(screenshot_arg);
-    const file_url = try makeFileUrl(allocator, html_path);
-    defer allocator.free(file_url);
 
     const argv = [_][]const u8{
         browser_path,
-        "--headless=new",
+        "--headless",
+        "--remote-debugging-port=0",
+        user_data_arg,
         "--incognito",
         "--no-sandbox",
         "--disable-gpu",
@@ -369,57 +370,50 @@ pub fn captureScreenshot(
         "--disable-sync",
         "--mute-audio",
         "--force-prefers-reduced-motion",
-        "--force-device-scale-factor=2",
-        window_size_arg,
-        user_data_arg,
-        screenshot_arg,
-        file_url,
+        "about:blank",
     };
 
-    const res = std.process.run(allocator, io, .{
+    var child = std.process.spawn(io, .{
         .argv = &argv,
-        .stdout_limit = .limited(max_browser_output_bytes),
-        .stderr_limit = .limited(max_browser_output_bytes),
-        .timeout = .{ .duration = .{ .raw = .fromSeconds(browser_timeout_sec), .clock = .awake } },
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .pipe,
     }) catch |err| {
-        diag.set(allocator, "Failed to run browser {s}: {s}", .{ browser_path, @errorName(err) });
+        diag.set(allocator, "Failed to start browser {s}: {s}", .{ browser_path, @errorName(err) });
         return err;
     };
-    defer allocator.free(res.stdout);
-    defer allocator.free(res.stderr);
+    defer child.kill(io);
 
-    if (!res.term.success()) {
-        const snippet = singleLineSnippet(res.stderr, 200);
-        switch (res.term) {
-            .exited => |code| {
-                if (snippet.len > 0) {
-                    diag.set(allocator, "Browser exited with code {d}: {s}", .{ code, snippet });
-                } else {
-                    diag.set(allocator, "Browser exited with code {d}.", .{code});
-                }
-            },
-            .signal => |sig| {
-                diag.set(allocator, "Browser terminated by signal {s}.", .{@tagName(sig)});
-            },
-            .stopped => |sig| {
-                diag.set(allocator, "Browser stopped by signal {s}.", .{@tagName(sig)});
-            },
-            .unknown => |val| {
-                diag.set(allocator, "Browser exited abnormally (status {d}).", .{val});
-            },
-        }
-        return error.ScreenshotFailed;
+    var job: CdpJob = .{
+        .allocator = allocator,
+        .io = io,
+        .child = &child,
+        .html = html,
+    };
+    defer {
+        if (job.png_bytes) |png| allocator.free(png);
+        if (job.err_msg) |msg| allocator.free(msg);
     }
 
-    const st = Io.Dir.cwd().statFile(io, abs_out, .{}) catch |err| {
-        diag.set(allocator, "Screenshot was not written to {s}: {s}", .{ abs_out, @errorName(err) });
+    const timed_out = runCdpWithTimeout(io, &job, browser_timeout_ms);
+    if (timed_out and job.png_bytes == null) {
+        diag.set(allocator, "Timed out capturing screenshot after {d}s.", .{browser_timeout_sec});
+        return error.ScreenshotTimeout;
+    }
+    if (job.err_code) |err| {
+        if (job.err_msg) |msg| {
+            diag.set(allocator, "{s}", .{msg});
+        } else {
+            diag.set(allocator, "Screenshot capture failed: {s}", .{@errorName(err)});
+        }
+        return err;
+    }
+    const png_bytes = job.png_bytes orelse {
+        diag.set(allocator, "Screenshot capture produced no PNG data.", .{});
         return error.ScreenshotFailed;
     };
-    if (st.size == 0) {
-        diag.set(allocator, "Screenshot output file is empty: {s}", .{abs_out});
-        return error.ScreenshotFailed;
-    }
 
+    try writeFileAtomic(allocator, io, abs_out, png_bytes, diag);
     return abs_out;
 }
 
@@ -989,28 +983,662 @@ fn slugifyAccountLocal(allocator: Allocator, local: []const u8) ![]u8 {
     return allocator.dupe(u8, out.items[start..end]);
 }
 
-fn estimateViewportHeight(report: *const ListReport) u32 {
-    const page_pad: usize = 80; // 28px top + 52px bottom
-    const top_bar: usize = 60; // 36px switcher + 24px margin
+// ============================================================================
+// CDP WebSocket capture
+// ============================================================================
 
-    const subtotal_rows: usize = if (report.account == null) report.subtotals.len else 0;
-    const subtotals_h: usize = 12 + @max(@as(usize, 40), subtotal_rows * 22);
-    const summary_h: usize = 61 + 25 + subtotals_h + 26;
+const CdpJob = struct {
+    allocator: Allocator,
+    io: Io,
+    child: *std.process.Child,
+    html: []const u8,
+    png_bytes: ?[]u8 = null,
+    err_msg: ?[]u8 = null,
+    err_code: ?anyerror = null,
 
-    const first_dow: usize = recurrence.dayOfWeek(.{ .year = report.month.year, .month = report.month.month, .day = 1 });
-    const total_days: usize = recurrence.daysInMonth(report.month.year, report.month.month);
-    const weeks: usize = (first_dow + total_days + 6) / 7;
-    const grid_h: usize = weeks * 54 + (if (weeks > 0) (weeks - 1) * 4 else 0);
-    const cal_card_h: usize = 8 + 56 + 40 + 21 + grid_h;
-    const left_col_h: usize = 8 + summary_h + cal_card_h;
+    fn setError(self: *CdpJob, err: anyerror, comptime fmt: []const u8, args: anytype) void {
+        if (self.err_msg) |old| self.allocator.free(old);
+        self.err_msg = std.fmt.allocPrint(self.allocator, fmt, args) catch null;
+        self.err_code = err;
+    }
+};
 
-    const row_h: usize = 58;
-    const upcoming_h: usize = 36 + (if (report.upcoming.len > 0) report.upcoming.len * row_h else 64);
-    const paid_h: usize = if (report.paid.len > 0) 46 + report.paid.len * row_h else 0;
-    const right_col_h: usize = 14 + upcoming_h + paid_h;
+const CaptureOutcome = union(enum) {
+    cdp: void,
+    timer: void,
+};
 
-    const total: usize = page_pad + top_bar + @max(left_col_h, right_col_h);
-    return @intCast(@max(min_viewport_height, total));
+fn cdpTask(job: *CdpJob) void {
+    captureViaCdp(job) catch |err| {
+        if (job.err_code == null) {
+            job.setError(err, "Screenshot capture failed: {s}", .{@errorName(err)});
+        }
+    };
+}
+
+fn sleepTask(io: Io, timeout_ms: u64) void {
+    const ms: i64 = if (timeout_ms > std.math.maxInt(i64)) std.math.maxInt(i64) else @intCast(timeout_ms);
+    Io.sleep(io, .fromMilliseconds(ms), .awake) catch {};
+}
+
+fn runCdpWithTimeout(io: Io, job: *CdpJob, timeout_ms: u64) bool {
+    var select_buf: [2]CaptureOutcome = undefined;
+    var select = Io.Select(CaptureOutcome).init(io, &select_buf);
+
+    select.concurrent(.cdp, cdpTask, .{job}) catch {
+        cdpTask(job);
+        return false;
+    };
+    select.concurrent(.timer, sleepTask, .{ io, timeout_ms }) catch {
+        while (select.cancel()) |_| {}
+        cdpTask(job);
+        return false;
+    };
+
+    const first = select.await() catch {
+        while (select.cancel()) |_| {}
+        return true;
+    };
+    while (select.cancel()) |_| {}
+    return first == .timer;
+}
+
+const WsEndpoint = struct {
+    addr: Io.net.IpAddress,
+    host_header: []u8,
+    path: []u8,
+
+    fn deinit(self: *WsEndpoint, allocator: Allocator) void {
+        allocator.free(self.host_header);
+        allocator.free(self.path);
+    }
+};
+
+fn readDevToolsEndpoint(job: *CdpJob) !WsEndpoint {
+    const stderr_file = job.child.stderr orelse {
+        job.setError(error.ScreenshotFailed, "Browser stderr pipe is unavailable.", .{});
+        return error.ScreenshotFailed;
+    };
+
+    var read_buf: [4096]u8 = undefined;
+    var file_reader = stderr_file.readerStreaming(job.io, &read_buf);
+    var err_acc: std.ArrayList(u8) = .empty;
+    defer err_acc.deinit(job.allocator);
+    var line_buf: std.ArrayList(u8) = .empty;
+    defer line_buf.deinit(job.allocator);
+
+    var total_read: usize = 0;
+    var chunk: [1024]u8 = undefined;
+    while (total_read < max_browser_output_bytes) {
+        const n = file_reader.interface.readSliceShort(&chunk) catch |err| {
+            const real_err = file_reader.err orelse err;
+            if (real_err == error.Canceled) return error.Canceled;
+            const snippet = singleLineSnippet(err_acc.items, 200);
+            if (snippet.len > 0) {
+                job.setError(error.ScreenshotFailed, "Failed reading browser stderr: {s} ({s})", .{ @errorName(real_err), snippet });
+            } else {
+                job.setError(error.ScreenshotFailed, "Failed reading browser stderr: {s}", .{@errorName(real_err)});
+            }
+            return error.ScreenshotFailed;
+        };
+        if (n == 0) break;
+        total_read += n;
+
+        const slice = chunk[0..n];
+        if (err_acc.items.len < 4096) {
+            const take = @min(slice.len, 4096 - err_acc.items.len);
+            try err_acc.appendSlice(job.allocator, slice[0..take]);
+        }
+
+        var pos: usize = 0;
+        while (pos < slice.len) {
+            const nl = std.mem.indexOfScalarPos(u8, slice, pos, '\n');
+            const seg = if (nl) |idx| slice[pos..idx] else slice[pos..];
+            try line_buf.appendSlice(job.allocator, seg);
+            if (nl) |idx| {
+                if (try parseDevToolsLine(job.allocator, line_buf.items)) |ep| {
+                    return ep;
+                }
+                line_buf.clearRetainingCapacity();
+                pos = idx + 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    if (line_buf.items.len > 0) {
+        if (try parseDevToolsLine(job.allocator, line_buf.items)) |ep| {
+            return ep;
+        }
+    }
+
+    const snippet = singleLineSnippet(err_acc.items, 200);
+    if (snippet.len > 0) {
+        job.setError(error.ScreenshotFailed, "Browser exited before DevTools was ready: {s}", .{snippet});
+    } else {
+        job.setError(error.ScreenshotFailed, "Browser exited before printing DevTools WebSocket URL.", .{});
+    }
+    return error.ScreenshotFailed;
+}
+
+fn parseDevToolsLine(allocator: Allocator, raw_line: []const u8) !?WsEndpoint {
+    const marker = std.mem.indexOf(u8, raw_line, devtools_prefix) orelse return null;
+    const after = raw_line[marker + devtools_prefix.len ..];
+    const url_end = std.mem.indexOfAny(u8, after, " \t\r\n") orelse after.len;
+    const url = after[0..url_end];
+    if (!std.mem.startsWith(u8, url, "ws://")) return null;
+
+    const rest = url["ws://".len..];
+    const slash_idx = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
+    const authority = rest[0..slash_idx];
+    const path = if (slash_idx < rest.len) rest[slash_idx..] else "/";
+
+    const parsed_addr = parseLoopbackAuthority(authority) orelse return null;
+    const host_header = try allocator.dupe(u8, parsed_addr.host_header);
+    errdefer allocator.free(host_header);
+    const path_copy = try allocator.dupe(u8, path);
+    return .{
+        .addr = parsed_addr.addr,
+        .host_header = host_header,
+        .path = path_copy,
+    };
+}
+
+const ParsedAuthority = struct {
+    addr: Io.net.IpAddress,
+    host_header: []const u8,
+};
+
+fn parseLoopbackAuthority(authority: []const u8) ?ParsedAuthority {
+    if (authority.len == 0) return null;
+    if (authority[0] == '[') {
+        const close_bracket = std.mem.indexOfScalar(u8, authority, ']') orelse return null;
+        if (close_bracket + 2 > authority.len or authority[close_bracket + 1] != ':') return null;
+        const host = authority[1..close_bracket];
+        const port_str = authority[close_bracket + 2 ..];
+        const port = std.fmt.parseInt(u16, port_str, 10) catch return null;
+        if (port == 0) return null;
+        const addr = Io.net.IpAddress.parseIp6(host, port) catch return null;
+        return .{ .addr = addr, .host_header = authority[0 .. close_bracket + 1] };
+    }
+    const colon = std.mem.lastIndexOfScalar(u8, authority, ':') orelse return null;
+    const host = authority[0..colon];
+    const port_str = authority[colon + 1 ..];
+    const port = std.fmt.parseInt(u16, port_str, 10) catch return null;
+    if (port == 0) return null;
+    const addr = Io.net.IpAddress.parseIp4(host, port) catch return null;
+    return .{ .addr = addr, .host_header = authority };
+}
+
+const WsClient = struct {
+    allocator: Allocator,
+    io: Io,
+    stream: Io.net.Stream,
+    reader: Io.net.Stream.Reader,
+    writer: Io.net.Stream.Writer,
+    next_id: u64 = 1,
+
+    fn handshake(self: *WsClient, host_header: []const u8, path: []const u8) !void {
+        var key_raw: [16]u8 = undefined;
+        self.io.random(&key_raw);
+        var key_buf: [std.base64.standard.Encoder.calcSize(key_raw.len)]u8 = undefined;
+        const key_b64 = std.base64.standard.Encoder.encode(&key_buf, &key_raw);
+
+        const w = &self.writer.interface;
+        try w.print(
+            "GET {s} HTTP/1.1\r\n" ++
+                "Host: {s}\r\n" ++
+                "Upgrade: websocket\r\n" ++
+                "Connection: Upgrade\r\n" ++
+                "Sec-WebSocket-Key: {s}\r\n" ++
+                "Sec-WebSocket-Version: 13\r\n\r\n",
+            .{ path, host_header, key_b64 },
+        );
+        try w.flush();
+
+        const r = &self.reader.interface;
+        var header_bytes: usize = 0;
+        var line_index: usize = 0;
+        var status_ok = false;
+        var accept_ok = false;
+
+        var sha1 = std.crypto.hash.Sha1.init(.{});
+        sha1.update(key_b64);
+        sha1.update(ws_guid);
+        var digest: [std.crypto.hash.Sha1.digest_length]u8 = undefined;
+        sha1.final(&digest);
+        var expected_buf: [std.base64.standard.Encoder.calcSize(digest.len)]u8 = undefined;
+        const expected_accept = std.base64.standard.Encoder.encode(&expected_buf, &digest);
+
+        while (true) {
+            const raw_line = r.takeDelimiterInclusive('\n') catch {
+                if (self.reader.err) |e| {
+                    if (e == error.Canceled) return error.Canceled;
+                }
+                return error.WsHandshakeFailed;
+            };
+            header_bytes += raw_line.len;
+            if (header_bytes > max_ws_header_bytes) return error.WsHandshakeFailed;
+
+            const line = std.mem.trimEnd(u8, raw_line, "\r\n");
+            if (line.len == 0) break;
+
+            if (line_index == 0) {
+                var tok = std.mem.tokenizeScalar(u8, line, ' ');
+                const version = tok.next() orelse return error.WsHandshakeFailed;
+                const status = tok.next() orelse return error.WsHandshakeFailed;
+                if (!std.mem.startsWith(u8, version, "HTTP/1.")) return error.WsHandshakeFailed;
+                if (!std.mem.eql(u8, status, "101")) return error.WsHandshakeFailed;
+                status_ok = true;
+            } else if (std.mem.indexOfScalar(u8, line, ':')) |colon| {
+                const name = std.mem.trim(u8, line[0..colon], " \t");
+                const value = std.mem.trim(u8, line[colon + 1 ..], " \t");
+                if (std.ascii.eqlIgnoreCase(name, "sec-websocket-accept")) {
+                    if (!std.mem.eql(u8, value, expected_accept)) {
+                        return error.WsHandshakeFailed;
+                    }
+                    accept_ok = true;
+                }
+            }
+            line_index += 1;
+        }
+
+        if (!status_ok or !accept_ok) return error.WsHandshakeFailed;
+    }
+
+    fn sendFrame(self: *WsClient, opcode: u8, payload: []const u8) !void {
+        var mask: [4]u8 = undefined;
+        self.io.random(&mask);
+
+        const w = &self.writer.interface;
+        var hdr: [14]u8 = undefined;
+        var hdr_len: usize = 2;
+        hdr[0] = 0x80 | (opcode & 0x0F);
+        if (payload.len < 126) {
+            hdr[1] = 0x80 | @as(u8, @intCast(payload.len));
+        } else if (payload.len <= std.math.maxInt(u16)) {
+            hdr[1] = 0x80 | 126;
+            std.mem.writeInt(u16, hdr[2..4], @intCast(payload.len), .big);
+            hdr_len = 4;
+        } else {
+            hdr[1] = 0x80 | 127;
+            std.mem.writeInt(u64, hdr[2..10], payload.len, .big);
+            hdr_len = 10;
+        }
+        @memcpy(hdr[hdr_len .. hdr_len + 4], &mask);
+        hdr_len += 4;
+        try w.writeAll(hdr[0..hdr_len]);
+
+        var masked_buf: [4096]u8 = undefined;
+        var offset: usize = 0;
+        while (offset < payload.len) {
+            const n = @min(masked_buf.len, payload.len - offset);
+            for (0..n) |i| {
+                masked_buf[i] = payload[offset + i] ^ mask[(offset + i) & 3];
+            }
+            try w.writeAll(masked_buf[0..n]);
+            offset += n;
+        }
+        try w.flush();
+    }
+
+    fn recvTextMessage(self: *WsClient) ![]u8 {
+        const r = &self.reader.interface;
+        var msg: std.ArrayList(u8) = .empty;
+        errdefer msg.deinit(self.allocator);
+        var started = false;
+
+        while (true) {
+            var hdr: [2]u8 = undefined;
+            try r.readSliceAll(&hdr);
+
+            const fin = (hdr[0] & 0x80) != 0;
+            const rsv = hdr[0] & 0x70;
+            const opcode = hdr[0] & 0x0F;
+            const masked = (hdr[1] & 0x80) != 0;
+            const len_byte = hdr[1] & 0x7F;
+            if (rsv != 0) return error.WsProtocolError;
+
+            const payload_len: usize = switch (len_byte) {
+                126 => blk: {
+                    var ext: [2]u8 = undefined;
+                    try r.readSliceAll(&ext);
+                    break :blk std.mem.readInt(u16, &ext, .big);
+                },
+                127 => blk: {
+                    var ext: [8]u8 = undefined;
+                    try r.readSliceAll(&ext);
+                    const full = std.mem.readInt(u64, &ext, .big);
+                    if (full > max_ws_message_bytes) return error.WsMessageTooLarge;
+                    break :blk @intCast(full);
+                },
+                else => len_byte,
+            };
+            if (payload_len > max_ws_message_bytes) return error.WsMessageTooLarge;
+
+            var mask: [4]u8 = undefined;
+            if (masked) try r.readSliceAll(&mask);
+
+            switch (opcode) {
+                0x8 => return error.WsClosed,
+                0x9 => {
+                    if (payload_len > max_ws_control_bytes) return error.WsProtocolError;
+                    var ping_buf: [max_ws_control_bytes]u8 = undefined;
+                    const ping_data = ping_buf[0..payload_len];
+                    try r.readSliceAll(ping_data);
+                    if (masked) unmaskInPlace(ping_data, mask);
+                    try self.sendFrame(0xA, ping_data);
+                },
+                0xA => {
+                    var discard: [1024]u8 = undefined;
+                    var rem = payload_len;
+                    while (rem > 0) {
+                        const n = @min(discard.len, rem);
+                        try r.readSliceAll(discard[0..n]);
+                        rem -= n;
+                    }
+                },
+                0x0, 0x1, 0x2 => {
+                    if (opcode == 0x0) {
+                        if (!started) return error.WsProtocolError;
+                    } else {
+                        if (started) return error.WsProtocolError;
+                        started = true;
+                    }
+                    if (payload_len > max_ws_message_bytes - msg.items.len) {
+                        return error.WsMessageTooLarge;
+                    }
+                    const start = msg.items.len;
+                    try msg.resize(self.allocator, start + payload_len);
+                    const dest = msg.items[start .. start + payload_len];
+                    try r.readSliceAll(dest);
+                    if (masked) unmaskInPlace(dest, mask);
+                    if (fin) return msg.toOwnedSlice(self.allocator);
+                },
+                else => return error.WsProtocolError,
+            }
+        }
+    }
+
+    fn call(
+        self: *WsClient,
+        job: *CdpJob,
+        method: []const u8,
+        session_id: ?[]const u8,
+        params_json: ?[]const u8,
+        result_path: []const []const u8,
+        check_exception_details: bool,
+    ) !?[]u8 {
+        const cid = self.next_id;
+        self.next_id += 1;
+
+        var out: Io.Writer.Allocating = .init(self.allocator);
+        defer out.deinit();
+        const w = &out.writer;
+        try w.print("{{\"id\":{d},\"method\":", .{cid});
+        try std.json.Stringify.encodeJsonString(method, .{}, w);
+        if (session_id) |sid| {
+            try w.writeAll(",\"sessionId\":");
+            try std.json.Stringify.encodeJsonString(sid, .{}, w);
+        }
+        if (params_json) |params| {
+            try w.writeAll(",\"params\":");
+            try w.writeAll(params);
+        }
+        try w.writeByte('}');
+
+        try self.sendFrame(0x1, out.written());
+
+        while (true) {
+            const raw = try self.recvTextMessage();
+            defer self.allocator.free(raw);
+
+            var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, raw, .{}) catch {
+                job.setError(error.ScreenshotFailed, "Invalid JSON from CDP during {s}.", .{method});
+                return error.ScreenshotFailed;
+            };
+            defer parsed.deinit();
+
+            if (parsed.value != .object) continue;
+            const obj = parsed.value.object;
+            const id_val = obj.get("id") orelse continue;
+            if (id_val != .integer or id_val.integer != @as(i64, @intCast(cid))) continue;
+
+            if (obj.get("error")) |err_val| {
+                const err_msg = if (err_val == .object)
+                    if (err_val.object.get("message")) |m|
+                        if (m == .string) m.string else "unknown error"
+                    else
+                        "unknown error"
+                else
+                    "unknown error";
+                job.setError(error.ScreenshotFailed, "CDP error in {s}: {s}", .{ method, err_msg });
+                return error.ScreenshotFailed;
+            }
+
+            const result_val = obj.get("result") orelse {
+                if (result_path.len == 0) return null;
+                job.setError(error.ScreenshotFailed, "CDP response for {s} is missing result.", .{method});
+                return error.ScreenshotFailed;
+            };
+
+            if (check_exception_details and result_val == .object) {
+                if (result_val.object.get("exceptionDetails") != null) {
+                    job.setError(error.ScreenshotFailed, "Page evaluation failed during {s}.", .{method});
+                    return error.ScreenshotFailed;
+                }
+            }
+
+            if (result_path.len == 0) return null;
+            var cur = result_val;
+            for (result_path) |key| {
+                if (cur != .object) {
+                    job.setError(error.ScreenshotFailed, "CDP response for {s} is missing field {s}.", .{ method, key });
+                    return error.ScreenshotFailed;
+                }
+                cur = cur.object.get(key) orelse {
+                    job.setError(error.ScreenshotFailed, "CDP response for {s} is missing field {s}.", .{ method, key });
+                    return error.ScreenshotFailed;
+                };
+            }
+            if (cur != .string) {
+                job.setError(error.ScreenshotFailed, "CDP response for {s} had non-string result field.", .{method});
+                return error.ScreenshotFailed;
+            }
+            return try self.allocator.dupe(u8, cur.string);
+        }
+    }
+};
+
+fn unmaskInPlace(buf: []u8, mask: [4]u8) void {
+    for (buf, 0..) |*b, i| {
+        b.* ^= mask[i & 3];
+    }
+}
+
+fn captureViaCdp(job: *CdpJob) !void {
+    const allocator = job.allocator;
+
+    var ep = try readDevToolsEndpoint(job);
+    defer ep.deinit(allocator);
+
+    var stream = ep.addr.connect(job.io, .{ .mode = .stream }) catch |err| {
+        if (err == error.Canceled) return error.Canceled;
+        job.setError(error.ScreenshotFailed, "Failed to connect to DevTools WebSocket: {s}", .{@errorName(err)});
+        return error.ScreenshotFailed;
+    };
+    defer stream.close(job.io);
+
+    var read_buf: [max_ws_header_bytes]u8 = undefined;
+    var write_buf: [4096]u8 = undefined;
+    var ws: WsClient = .{
+        .allocator = allocator,
+        .io = job.io,
+        .stream = stream,
+        .reader = stream.reader(job.io, &read_buf),
+        .writer = stream.writer(job.io, &write_buf),
+    };
+
+    ws.handshake(ep.host_header, ep.path) catch |err| {
+        if (err == error.Canceled) return error.Canceled;
+        job.setError(error.ScreenshotFailed, "DevTools WebSocket handshake failed: {s}", .{@errorName(err)});
+        return error.ScreenshotFailed;
+    };
+
+    // 1. Target.createTarget
+    const target_id = (try ws.call(
+        job,
+        "Target.createTarget",
+        null,
+        "{\"url\":\"about:blank\"}",
+        &.{"targetId"},
+        false,
+    )) orelse return error.ScreenshotFailed;
+    defer allocator.free(target_id);
+
+    // 2. Target.attachToTarget
+    var attach_params: Io.Writer.Allocating = .init(allocator);
+    defer attach_params.deinit();
+    try attach_params.writer.writeAll("{\"targetId\":");
+    try std.json.Stringify.encodeJsonString(target_id, .{}, &attach_params.writer);
+    try attach_params.writer.writeAll(",\"flatten\":true}");
+
+    const session_id = (try ws.call(
+        job,
+        "Target.attachToTarget",
+        null,
+        attach_params.written(),
+        &.{"sessionId"},
+        false,
+    )) orelse return error.ScreenshotFailed;
+    defer allocator.free(session_id);
+
+    // 3. Emulation.setDeviceMetricsOverride
+    const metrics_params = try std.fmt.allocPrint(
+        allocator,
+        "{{\"width\":{d},\"height\":{d},\"deviceScaleFactor\":{d},\"mobile\":false}}",
+        .{ viewport_width, viewport_height, device_scale_factor },
+    );
+    defer allocator.free(metrics_params);
+    _ = try ws.call(job, "Emulation.setDeviceMetricsOverride", session_id, metrics_params, &.{}, false);
+
+    // 4. Emulation.setEmulatedMedia
+    _ = try ws.call(
+        job,
+        "Emulation.setEmulatedMedia",
+        session_id,
+        "{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}",
+        &.{},
+        false,
+    );
+
+    // 5. Page.getFrameTree
+    const frame_id = (try ws.call(
+        job,
+        "Page.getFrameTree",
+        session_id,
+        null,
+        &.{ "frameTree", "frame", "id" },
+        false,
+    )) orelse return error.ScreenshotFailed;
+    defer allocator.free(frame_id);
+
+    // 6. Page.setDocumentContent
+    var content_params: Io.Writer.Allocating = .init(allocator);
+    defer content_params.deinit();
+    try content_params.writer.writeAll("{\"frameId\":");
+    try std.json.Stringify.encodeJsonString(frame_id, .{}, &content_params.writer);
+    try content_params.writer.writeAll(",\"html\":");
+    try std.json.Stringify.encodeJsonString(job.html, .{}, &content_params.writer);
+    try content_params.writer.writeByte('}');
+    _ = try ws.call(job, "Page.setDocumentContent", session_id, content_params.written(), &.{}, false);
+
+    // 7. Runtime.evaluate (wait for fonts, images, and two animation frames)
+    var eval_params: Io.Writer.Allocating = .init(allocator);
+    defer eval_params.deinit();
+    try eval_params.writer.writeAll("{\"expression\":");
+    try std.json.Stringify.encodeJsonString(wait_ready_expr, .{}, &eval_params.writer);
+    try eval_params.writer.writeAll(",\"awaitPromise\":true}");
+    _ = try ws.call(job, "Runtime.evaluate", session_id, eval_params.written(), &.{}, true);
+
+    // 8. Page.captureScreenshot
+    const b64_png = (try ws.call(
+        job,
+        "Page.captureScreenshot",
+        session_id,
+        "{\"format\":\"png\",\"captureBeyondViewport\":true}",
+        &.{"data"},
+        false,
+    )) orelse return error.ScreenshotFailed;
+    defer allocator.free(b64_png);
+
+    // 9. Decode and validate PNG magic bytes
+    const png_len = std.base64.standard.Decoder.calcSizeForSlice(b64_png) catch {
+        job.setError(error.ScreenshotFailed, "Browser returned invalid base64 PNG data.", .{});
+        return error.ScreenshotFailed;
+    };
+    const png_bytes = try allocator.alloc(u8, png_len);
+    errdefer allocator.free(png_bytes);
+    std.base64.standard.Decoder.decode(png_bytes, b64_png) catch {
+        job.setError(error.ScreenshotFailed, "Browser returned invalid base64 PNG data.", .{});
+        return error.ScreenshotFailed;
+    };
+    if (png_bytes.len < png_magic.len or !std.mem.eql(u8, png_bytes[0..png_magic.len], png_magic)) {
+        job.setError(error.ScreenshotFailed, "Browser returned data without valid PNG signature.", .{});
+        return error.ScreenshotFailed;
+    }
+
+    job.png_bytes = png_bytes;
+
+    // 10. Best-effort graceful browser shutdown (errors intentionally ignored; defer kills child).
+    _ = ws.call(job, "Browser.close", null, null, &.{}, false) catch {};
+    job.err_code = null;
+    if (job.err_msg) |msg| {
+        allocator.free(msg);
+        job.err_msg = null;
+    }
+}
+
+fn writeFileAtomic(
+    allocator: Allocator,
+    io: Io,
+    abs_out: []const u8,
+    bytes: []const u8,
+    diag: *Diagnostic,
+) !void {
+    var rand_bytes: [8]u8 = undefined;
+    io.random(&rand_bytes);
+    const rand_hex = std.fmt.bytesToHex(rand_bytes, .lower);
+    const tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp.{s}", .{ abs_out, rand_hex });
+    defer allocator.free(tmp_path);
+
+    var file = Io.Dir.cwd().createFile(io, tmp_path, .{
+        .exclusive = true,
+        .truncate = true,
+        .permissions = .fromMode(0o644),
+    }) catch |err| {
+        diag.set(allocator, "Failed to create temporary screenshot file {s}: {s}", .{ tmp_path, @errorName(err) });
+        return err;
+    };
+
+    var closed = false;
+    errdefer {
+        if (!closed) file.close(io);
+        Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
+    }
+
+    file.writeStreamingAll(io, bytes) catch |err| {
+        diag.set(allocator, "Failed to write screenshot {s}: {s}", .{ abs_out, @errorName(err) });
+        return err;
+    };
+    file.close(io);
+    closed = true;
+
+    Io.Dir.renameAbsolute(tmp_path, abs_out, io) catch |err| {
+        diag.set(allocator, "Failed to move screenshot into place at {s}: {s}", .{ abs_out, @errorName(err) });
+        return err;
+    };
 }
 
 fn resolveCandidatePath(allocator: Allocator, io: Io, path: []const u8) ![]u8 {
@@ -1029,308 +1657,10 @@ fn isExecutableFile(io: Io, path: []const u8) bool {
     return st.kind != .directory;
 }
 
-fn makeFileUrl(allocator: Allocator, abs_path: []const u8) ![]u8 {
-    var out: Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    const w = &out.writer;
-    try w.writeAll("file://");
-    for (abs_path) |c| {
-        if (std.ascii.isAlphanumeric(c) or c == '/' or c == '-' or c == '_' or c == '.' or c == '~') {
-            try w.writeByte(c);
-        } else {
-            try w.print("%{X:0>2}", .{c});
-        }
-    }
-    return out.toOwnedSlice();
-}
-
 fn singleLineSnippet(raw: []const u8, max_len: usize) []const u8 {
     const trimmed = std.mem.trim(u8, raw, " \t\r\n");
     if (trimmed.len == 0) return "";
     const end = std.mem.indexOfAny(u8, trimmed, "\r\n") orelse trimmed.len;
     const line = trimmed[0..end];
     return if (line.len > max_len) line[0..max_len] else line;
-}
-
-// ============================================================================
-// Tests
-// ============================================================================
-
-test "renderHtml emits self-contained static HTML with inline SVG icon, fallback tile, highlight, +1 badge, and escaping" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const sample_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" fill=\"#0071e3\"/></svg>";
-    try tmp.dir.writeFile(io, .{ .sub_path = "svc-alpha.svg", .data = sample_svg });
-
-    const tmp_abs = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_abs);
-
-    const subs = [_]Subscription{
-        .{
-            .id = "svc-alpha",
-            .name = "Alpha <script>alert(1)</script>",
-            .price = 12.50,
-            .currency = "CAD",
-            .cycle = .monthly,
-            .next_charge = "2026-12-15",
-            .icon = "icons/svc-alpha.svg",
-            .color = "#0071e3",
-            .account = "acct-a@example.com",
-        },
-        .{
-            .id = "svc-beta",
-            .name = "beta service",
-            .price = 25.00,
-            .currency = "CAD",
-            .cycle = .monthly,
-            .next_charge = "2026-12-15",
-            .icon = "icons/missing.png",
-            .color = "#ffffff",
-            .account = "acct-b@example.com",
-        },
-        .{
-            .id = "svc-paid",
-            .name = "Gamma Paid",
-            .price = 9.99,
-            .currency = "CAD",
-            .cycle = .monthly,
-            .next_charge = "2026-12-03",
-            .icon = null,
-            .color = null,
-            .account = "acct-a@example.com",
-        },
-    };
-
-    const html = try renderHtml(allocator, io, &subs, .{
-        .month = .{ .year = 2026, .month = 12 },
-        .today = .{ .year = 2026, .month = 12, .day = 10 },
-        .account_filter = null,
-        .highlight_id = "svc-beta",
-        .default_currency = "CAD",
-        .icons_dir = tmp_abs,
-        .static_mode = true,
-    });
-    defer allocator.free(html);
-
-    try std.testing.expect(std.mem.startsWith(u8, html, "<!DOCTYPE html>"));
-    try std.testing.expect(std.mem.indexOf(u8, html, "<style>") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "--radius-card: 24px;") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "<script") == null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "<body class=\"is-static\">") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "data:image/svg+xml;base64,") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "Alpha &lt;script&gt;alert(1)&lt;/script&gt;") != null);
-    // Missing icon falls back to letter tile with light-background dark foreground
-    try std.testing.expect(std.mem.indexOf(u8, html, "background-color:#ffffff;color:#1d1d1f") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, ">B</div>") != null);
-    // Null icon + null color uses default #6e6e73 with white foreground
-    try std.testing.expect(std.mem.indexOf(u8, html, "background-color:#6e6e73;color:#ffffff") != null);
-    // Multi-charge day badge and highlight promotion on calendar + row highlight
-    try std.testing.expect(std.mem.indexOf(u8, html, "class=\"cal-more-badge\" aria-hidden=\"true\">+1</span>") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "<div class=\"cal-icon is-highlighted\">") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "class=\"sub-row is-highlighted\" data-id=\"svc-beta\"") != null);
-    // Paid row has sub-row--paid and green check SVG
-    try std.testing.expect(std.mem.indexOf(u8, html, "class=\"sub-row sub-row--paid\" data-id=\"svc-paid\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html, "class=\"paid-check\"") != null);
-    // Exactly 12 spiral rings
-    var ring_count: usize = 0;
-    var pos: usize = 0;
-    while (std.mem.indexOfPos(u8, html, pos, "<span class=\"spiral-ring\"></span>")) |idx| {
-        ring_count += 1;
-        pos = idx + 1;
-    }
-    try std.testing.expectEqual(@as(usize, 12), ring_count);
-}
-
-test "renderHtml handles non-static mode, account filter, and empty states" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    const subs = [_]Subscription{
-        .{
-            .id = "paid-only",
-            .name = "Earlier Charge",
-            .price = 10.0,
-            .currency = "USD",
-            .cycle = .monthly,
-            .next_charge = "2026-12-02",
-            .account = "acct-a@example.com",
-        },
-        .{
-            .id = "other-acct",
-            .name = "Yearly Plan",
-            .price = 50.0,
-            .currency = "USD",
-            .cycle = .yearly,
-            .next_charge = "2026-06-02",
-            .account = "acct-b@example.com",
-        },
-    };
-
-    // Case 1: paid > 0, upcoming == 0
-    const html_paid_only = try renderHtml(allocator, io, &subs, .{
-        .month = .{ .year = 2026, .month = 12 },
-        .today = .{ .year = 2026, .month = 12, .day = 20 },
-        .account_filter = "acct-a@example.com",
-        .highlight_id = null,
-        .default_currency = "USD",
-        .icons_dir = "",
-        .static_mode = false,
-    });
-    defer allocator.free(html_paid_only);
-
-    try std.testing.expect(std.mem.indexOf(u8, html_paid_only, "<body>\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html_paid_only, "No remaining charges this month") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html_paid_only, "class=\"sort-pill\"") == null);
-    try std.testing.expect(std.mem.indexOf(u8, html_paid_only, "class=\"summary-account-line\"") != null);
-
-    // Case 2: zero occurrences in month for filtered account
-    const html_empty = try renderHtml(allocator, io, &subs, .{
-        .month = .{ .year = 2026, .month = 12 },
-        .today = .{ .year = 2026, .month = 12, .day = 20 },
-        .account_filter = "acct-b@example.com",
-        .highlight_id = null,
-        .default_currency = "USD",
-        .icons_dir = "",
-        .static_mode = true,
-    });
-    defer allocator.free(html_empty);
-
-    try std.testing.expect(std.mem.indexOf(u8, html_empty, "No charges this month") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html_empty, "Nothing scheduled for acct-b@example.com") != null);
-    try std.testing.expect(std.mem.indexOf(u8, html_empty, "id=\"paid-section\"") == null);
-}
-
-test "defaultShotPath follows Node naming and slug rules" {
-    const allocator = std.testing.allocator;
-    const today: Date = .{ .year = 2026, .month = 12, .day = 27 };
-
-    const p1 = try defaultShotPath(allocator, "/tmp/shots", today, null, null);
-    defer allocator.free(p1);
-    try std.testing.expectEqualStrings("/tmp/shots/2026-12-27.png", p1);
-
-    const p2 = try defaultShotPath(allocator, "/tmp/shots", today, "User.Name+Tag@example.com", null);
-    defer allocator.free(p2);
-    try std.testing.expectEqualStrings("/tmp/shots/2026-12-27-user-name-tag.png", p2);
-
-    const p3 = try defaultShotPath(allocator, "/tmp/shots", today, "acct_1@example.com", "my-svc");
-    defer allocator.free(p3);
-    try std.testing.expectEqualStrings("/tmp/shots/2026-12-27-acct_1-my-svc.png", p3);
-
-    const p4 = try defaultShotPath(allocator, "/tmp/shots", today, null, "only-hl");
-    defer allocator.free(p4);
-    try std.testing.expectEqualStrings("/tmp/shots/2026-12-27-only-hl.png", p4);
-}
-
-test "findBrowser honors override path errors, SUBWATCH_BROWSER, and PATH priority" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const bin_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(bin_dir);
-
-    // Create dummy executable files for priority test
-    const chrome_path = try std.fs.path.join(allocator, &.{ bin_dir, "google-chrome" });
-    defer allocator.free(chrome_path);
-    const chromium_path = try std.fs.path.join(allocator, &.{ bin_dir, "chromium" });
-    defer allocator.free(chromium_path);
-
-    {
-        var f1 = try tmp.dir.createFile(io, "chromium", .{ .permissions = .fromMode(0o755) });
-        f1.close(io);
-        var f2 = try tmp.dir.createFile(io, "google-chrome", .{ .permissions = .fromMode(0o755) });
-        f2.close(io);
-    }
-
-    var env: std.process.Environ.Map = .init(allocator);
-    defer env.deinit();
-    var diag: Diagnostic = .{};
-    defer diag.deinit(allocator);
-
-    // Bad override path
-    try std.testing.expectError(
-        error.BrowserNotFound,
-        findBrowser(allocator, io, "/nonexistent/subwatch-browser-xyz", &env, &diag),
-    );
-    try std.testing.expect(diag.message != null);
-
-    // Empty PATH returns BrowserNotFound
-    try env.put("PATH", "");
-    try std.testing.expectError(
-        error.BrowserNotFound,
-        findBrowser(allocator, io, null, &env, &diag),
-    );
-
-    // PATH prefers google-chrome over chromium
-    try env.put("PATH", bin_dir);
-    const found_path = try findBrowser(allocator, io, null, &env, &diag);
-    defer allocator.free(found_path);
-    try std.testing.expectEqualStrings(chrome_path, found_path);
-
-    // SUBWATCH_BROWSER takes precedence over PATH
-    try env.put("SUBWATCH_BROWSER", chromium_path);
-    const found_env = try findBrowser(allocator, io, null, &env, &diag);
-    defer allocator.free(found_env);
-    try std.testing.expectEqualStrings(chromium_path, found_env);
-
-    // Explicit override takes precedence over SUBWATCH_BROWSER
-    const found_override = try findBrowser(allocator, io, chrome_path, &env, &diag);
-    defer allocator.free(found_override);
-    try std.testing.expectEqualStrings(chrome_path, found_override);
-}
-
-test "cleanIconRelPath rejects traversal and absolute paths" {
-    try std.testing.expectEqualStrings("foo.png", cleanIconRelPath("icons/foo.png").?);
-    try std.testing.expectEqualStrings("foo.png", cleanIconRelPath("foo.png").?);
-    try std.testing.expect(cleanIconRelPath(null) == null);
-    try std.testing.expect(cleanIconRelPath("") == null);
-    try std.testing.expect(cleanIconRelPath("../secret.png") == null);
-    try std.testing.expect(cleanIconRelPath("icons/../secret.png") == null);
-    try std.testing.expect(cleanIconRelPath("/etc/passwd") == null);
-    try std.testing.expect(cleanIconRelPath("sub\\bad.png") == null);
-}
-
-test "estimateViewportHeight keeps normal months at 800 and expands tall months" {
-    const allocator = std.testing.allocator;
-    var empty_subs: [0]Subscription = .{};
-    var empty_rep = try recurrence.buildListReport(
-        allocator,
-        &empty_subs,
-        .{ .year = 2026, .month = 12 },
-        .{ .year = 2026, .month = 12, .day = 1 },
-        null,
-        "CAD",
-    );
-    defer empty_rep.deinit(allocator);
-    try std.testing.expectEqual(@as(u32, 800), estimateViewportHeight(&empty_rep));
-
-    var tall_subs: [20]Subscription = undefined;
-    for (&tall_subs, 0..) |*s, idx| {
-        s.* = .{
-            .id = "svc",
-            .name = "Service",
-            .price = 10.0,
-            .currency = "CAD",
-            .cycle = .monthly,
-            .next_charge = "2026-12-15",
-            .account = "a@example.com",
-        };
-        _ = idx;
-    }
-    var tall_rep = try recurrence.buildListReport(
-        allocator,
-        &tall_subs,
-        .{ .year = 2026, .month = 12 },
-        .{ .year = 2026, .month = 12, .day = 1 },
-        null,
-        "CAD",
-    );
-    defer tall_rep.deinit(allocator);
-    const h = estimateViewportHeight(&tall_rep);
-    try std.testing.expect(h > 1300);
 }

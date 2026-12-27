@@ -21,7 +21,7 @@ Install the binary on `PATH`, or call `./zig-out/bin/subwatch` from the repo roo
 zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe
 ```
 
-To use `-shot`, install Chrome or Chromium. Discovery checks `-browser <path>`, then `SUBWATCH_BROWSER`, then `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`). All other commands need no browser.
+To use `-shot`, install Chrome or Chromium. Discovery checks `-browser <path>`, then `SUBWATCH_BROWSER`, then `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`). If none is found, `-shot` prints one error line and exits `1`. All other commands need no browser.
 
 ## Mental model
 
@@ -100,7 +100,9 @@ subwatch -html -month 2027-01 -today 2027-01-14 -account user -highlight netflix
 
 ### Take a screenshot (`-shot`)
 
-Render the calendar in headless Chromium and save a 2x PNG. Prints the output path on stdout.
+Render the calendar in headless Chrome or Chromium over the local Chrome DevTools Protocol (`--remote-debugging-port=0` on loopback). Captures 1280x800 CSS pixels at 2x device scale factor using `captureBeyondViewport` for full-page height. Uses only the Zig standard library. Prints the output path on stdout.
+
+Layout matches across Chromium versions. Minor subpixel font rendering differences can appear between builds.
 
 ```bash
 subwatch -shot
@@ -165,4 +167,4 @@ DUE="$(subwatch -due -json)"
 
 ## Privacy
 
-All subscription data, icons, and config stay on disk under the data directory. SubWatch sends no telemetry. Network requests run only during `-add` (unless `-icon` is passed) and `-icon` to fetch brand icons. If you scan email during first-run setup, read only receipts and invoices to propose rows for user confirmation, and store only the confirmed subscription fields.
+All subscription data, icons, and config stay on disk under the data directory. SubWatch sends no telemetry. Network requests run during `-add` (unless `-icon` is passed) and `-icon` to fetch brand icons. If you scan email during first-run setup, read receipts and invoices to propose rows for confirmation. Store only the confirmed subscription fields.
