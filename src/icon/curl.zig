@@ -72,14 +72,15 @@ pub fn get(
     var max_time_buf: [20]u8 = undefined;
     var max_size_buf: [20]u8 = undefined;
     const argv = [_][]const u8{
-        curl_path,           "-s",            "--fail",           "-L",
-        "--max-redirs",      "5",             "--proto",          "=http,https",
-        "--proto-redir",     "=http,https",   "--connect-timeout", formatU64(&connect_buf, @min(max_sec, 5)),
+        curl_path,           "-q",            "-s",               "--fail",
+        "-g",                "-L",            "--max-redirs",     "5",
+        "--proto",           "=http,https",   "--proto-redir",    "=http,https",
+        "--connect-timeout", formatU64(&connect_buf, @min(max_sec, 5)),
         "--max-time",        formatU64(&max_time_buf, max_sec),
         "--max-filesize",    formatU64(&max_size_buf, max_bytes),
-        "--compressed",      "-A",            user_agent,         "-H",
-        accept_header,       "-w",            "%{content_type}",  "-o",
-        tmp_path,            "--",            url,
+        "-A",                user_agent,      "-H",               accept_header,
+        "-w",                "%{content_type}", "-o",             tmp_path,
+        "--",                url,
     };
 
     const raw_ct = (try runCurl(io, &argv)) orelse return null;
@@ -158,7 +159,7 @@ fn isExecutableFile(io: Io, path: []const u8) bool {
     const cwd = Io.Dir.cwd();
     cwd.access(io, path, .{ .execute = true }) catch return false;
     const st = cwd.statFile(io, path, .{}) catch return false;
-    return st.kind != .directory;
+    return st.kind == .file;
 }
 
 fn createTempOutputFile(allocator: Allocator, io: Io, env_map: *const std.process.Environ.Map) error{OutOfMemory}!?[]u8 {

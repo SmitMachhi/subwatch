@@ -12,7 +12,7 @@ zig build
 
 Default `zig build` builds `ReleaseSmall` with compile-time symbol stripping (`-Dstrip=true`, no unwind tables).
 
-Build a static Linux binary (`479,664` bytes, ~480 KB, statically linked `x86_64-linux-musl`):
+Build a static Linux binary (`480,016` bytes, ~480 KB, statically linked `x86_64-linux-musl`):
 
 ```bash
 zig build -Dtarget=x86_64-linux-musl

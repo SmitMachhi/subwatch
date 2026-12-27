@@ -7,6 +7,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ascii = @import("ascii.zig");
+const origin = @import("origin.zig");
 
 const tier_suffixes = [_][]const u8{
     "game pass",  "gamepass",   "membership", "subscription", "individual",
@@ -54,9 +55,13 @@ fn normalizeDomain(allocator: Allocator, raw: []const u8) !?[]u8 {
     if (s.len == 0) return null;
 
     if (ascii.startsWithIgnoreCase(s, "http://")) {
-        return normalizeHttpOrigin(allocator, s[7..]);
-    }
-    if (ascii.startsWithIgnoreCase(s, "https://")) {
+        s = s[7..];
+        switch (try origin.normalizeHttpLoopback(allocator, s)) {
+            .preserved => |url| return url,
+            .invalid => return null,
+            .not_loopback => {},
+        }
+    } else if (ascii.startsWithIgnoreCase(s, "https://")) {
         s = s[8..];
     }
 
@@ -70,33 +75,6 @@ fn normalizeDomain(allocator: Allocator, raw: []const u8) !?[]u8 {
     }
     const host = cleanHost(s) orelse return null;
     return try allocLower(allocator, host);
-}
-
-fn normalizeHttpOrigin(allocator: Allocator, rest: []const u8) !?[]u8 {
-    const authority = if (std.mem.findAny(u8, rest, "/?#")) |idx| rest[0..idx] else rest;
-    var host_part = authority;
-    var port_num: ?u16 = null;
-    if (std.mem.findScalar(u8, authority, ':')) |colon| {
-        host_part = authority[0..colon];
-        const port_str = authority[colon + 1 ..];
-        port_num = parseValidPort(port_str) orelse return null;
-    }
-    const host = cleanHost(host_part) orelse return null;
-    const lower = try allocLower(allocator, host);
-    defer allocator.free(lower);
-    if (port_num) |port| {
-        return try std.fmt.allocPrint(allocator, "http://{s}:{d}", .{ lower, port });
-    }
-    return try std.fmt.allocPrint(allocator, "http://{s}", .{lower});
-}
-
-fn parseValidPort(port_str: []const u8) ?u16 {
-    if (port_str.len == 0) return null;
-    for (port_str) |c| {
-        if (!std.ascii.isDigit(c)) return null;
-    }
-    const port = std.fmt.parseInt(u16, port_str, 10) catch return null;
-    return if (port >= 1) port else null;
 }
 
 fn cleanHost(raw: []const u8) ?[]const u8 {

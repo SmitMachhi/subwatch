@@ -1,16 +1,16 @@
 //! icon.zig - Subscription icon lookup, validation, SVG letter-tile fallback, and storage.
 //!
-//! Zero third-party dependencies (`std` only). No hidden global or mutable module state.
-//! Thin public facade over `src/icon/*.zig`.
+//! No third-party Zig libraries (uses optional system `curl` for HTTP icon fetching).
+//! No hidden global or mutable module state. Thin public facade over `src/icon/*.zig`.
 //!
 //! Lookup tiers in `fetchIcon` (simple-icons is intentionally omitted):
 //!   1. `site`   - Normalize explicit `-domain` (or guess `<slug>.com` candidates from
-//!                 `name`/`id`), fetch `https://<domain>/` (or explicit `http://host[:port]/`),
+//!                 `name`/`id`), fetch `https://<domain>/` (preserving `http://` for loopback hosts only),
 //!                 extract `<link>` icon tags, append direct favicon/apple-touch probes, and
 //!                 check up to 8 deduplicated URLs.
 //!   2. `google` - Fetch Google's generic-globe baseline bytes, then query Google S2 favicons
 //!                 (`sz=256`) for each candidate domain; accept PNGs > 16x16 whose bytes
-//!                 differ from the generic globe (skipped for `http://` and loopback hosts).
+//!                 differ from the generic globe (skipped for loopback hosts).
 //!   3. `letter` - Always succeeds. Renders a 64x64 rounded SVG tile using `color_override`
 //!                 or the deterministic 12-color palette hash of `name`.
 //!

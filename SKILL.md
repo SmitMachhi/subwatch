@@ -17,7 +17,7 @@ zig build
 
 Default `zig build` builds `ReleaseSmall` with compile-time symbol stripping (`-Dstrip=true`, no unwind tables).
 
-Install the binary on `PATH`, or call `./zig-out/bin/subwatch` from the repo root. For a static Linux binary (`479,664` bytes, ~480 KB, statically linked `x86_64-linux-musl`):
+Install the binary on `PATH`, or call `./zig-out/bin/subwatch` from the repo root. For a static Linux binary (`480,016` bytes, ~480 KB, statically linked `x86_64-linux-musl`):
 
 ```bash
 zig build -Dtarget=x86_64-linux-musl

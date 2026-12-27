@@ -48,7 +48,11 @@ fn fetchIconUnlocked(
         return .{ .result = res };
     } else |err| {
         const warn = if (err == error.CurlNotFound)
-            try tmp.dupe(u8, "curl not found in PATH; added subscription without an icon. Install curl to fetch icons, or put an image in icons/ next to subscriptions.json and pass -icon icons/<file> (or -icon \"\" to skip).")
+            try std.fmt.allocPrint(
+                tmp,
+                "curl not found in PATH; added subscription without an icon. Install curl to fetch icons, put an image in icons/ next to subscriptions.json and run -set -id {s} -icon icons/<file>, or pass -icon \"\" on -add to skip.",
+                .{in.id},
+            )
         else
             try std.fmt.allocPrint(
                 tmp,

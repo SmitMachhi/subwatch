@@ -6,8 +6,8 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ascii = @import("ascii.zig");
 const domain_mod = @import("domain.zig");
+const origin = @import("origin.zig");
 const site = @import("site.zig");
 const curl = @import("curl.zig");
 const image = @import("image.zig");
@@ -90,7 +90,7 @@ fn fetchFromGoogleTier(
     timeout_ms: u64,
 ) !?FetchResult {
     for (domains) |d| {
-        if (isLocalOrHttpDomain(d)) return null;
+        if (origin.isLoopbackDomain(d)) return null;
     }
 
     var globe_resp = (try curl.get(allocator, io, env_map, globe_probe_url, image.max_image_bytes, timeout_ms)) orelse return null;
@@ -122,13 +122,6 @@ fn fetchFromGoogleTier(
         };
     }
     return null;
-}
-
-fn isLocalOrHttpDomain(d: []const u8) bool {
-    if (ascii.startsWithIgnoreCase(d, "http://")) return true;
-    var host = if (ascii.startsWithIgnoreCase(d, "https://")) d[8..] else d;
-    if (std.mem.findScalar(u8, host, ':')) |colon| host = host[0..colon];
-    return std.ascii.eqlIgnoreCase(host, "127.0.0.1") or std.ascii.eqlIgnoreCase(host, "localhost");
 }
 
 fn buildLetterResult(allocator: Allocator, name: []const u8, color_override: ?[]const u8) !FetchResult {

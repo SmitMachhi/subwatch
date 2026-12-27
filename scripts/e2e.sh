@@ -48,6 +48,8 @@ source "$SCRIPT_DIR/e2e/validation.sh"
 source "$SCRIPT_DIR/e2e/locking.sh"
 source "$SCRIPT_DIR/e2e/html.sh"
 source "$SCRIPT_DIR/e2e/icon.sh"
+source "$SCRIPT_DIR/e2e/icon_hardening.sh"
+source "$SCRIPT_DIR/e2e/icon_argv.sh"
 source "$SCRIPT_DIR/e2e/shot.sh"
 
 run_size_check() {
@@ -70,6 +72,8 @@ run_validation_group
 run_locking_group
 run_html_group
 run_icon_group
+run_icon_hardening_group
+run_icon_argv_group
 run_shot_group "$HTML_DIR"
 run_size_check
 
