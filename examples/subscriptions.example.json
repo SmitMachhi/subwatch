@@ -1,0 +1,69 @@
+[
+  {
+    "id": "netflix",
+    "name": "Netflix",
+    "price": 15.99,
+    "currency": "USD",
+    "cycle": "monthly",
+    "nextCharge": "2027-01-15",
+    "icon": "",
+    "color": "#E50914",
+    "account": "user@example.com"
+  },
+  {
+    "id": "spotify",
+    "name": "Spotify",
+    "price": 10.99,
+    "currency": "USD",
+    "cycle": "monthly",
+    "nextCharge": "2027-01-22",
+    "icon": "",
+    "color": "#1DB954",
+    "account": "user@example.com"
+  },
+  {
+    "id": "cloud-storage",
+    "name": "Cloud Storage",
+    "price": 99.00,
+    "currency": "USD",
+    "cycle": "yearly",
+    "nextCharge": "2027-06-01",
+    "icon": "",
+    "color": "#0071E3",
+    "account": "work@example.com"
+  },
+  {
+    "id": "domain-renewal",
+    "name": "Domain Renewal",
+    "price": 12.00,
+    "currency": "USD",
+    "cycle": "yearly",
+    "nextCharge": "2027-03-10",
+    "icon": "",
+    "color": "#5856D6",
+    "account": "work@example.com"
+  },
+  {
+    "id": "weekly-news",
+    "name": "Weekly News",
+    "price": 4.50,
+    "currency": "USD",
+    "cycle": "weekly",
+    "nextCharge": "2027-01-04",
+    "icon": "",
+    "color": "#FF9500",
+    "account": "user@example.com"
+  },
+  {
+    "id": "gym-pass",
+    "name": "Gym Pass",
+    "price": 25.00,
+    "currency": "USD",
+    "cycle": "days",
+    "intervalDays": 30,
+    "nextCharge": "2027-01-20",
+    "icon": "",
+    "color": "#34C759",
+    "account": "user@example.com"
+  }
+]
