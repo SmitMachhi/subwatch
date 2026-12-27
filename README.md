@@ -1,20 +1,24 @@
 # SubWatch
 
-SubWatch tracks recurring subscriptions in one local JSON file (`subscriptions.json`). It ships as a single zero-dependency Zig binary. Commands list charges, check due dates, edit rows, render static HTML calendars, and capture PNG screenshots.
+SubWatch tracks recurring subscriptions in one local JSON file (`subscriptions.json`). It ships as a single Zig binary. Core commands need zero external runtime dependencies. Commands list charges, check due dates, edit rows, render static HTML calendars, and capture PNG screenshots.
 
 ## Quick start
 
 Build with Zig 0.17.1:
 
 ```bash
-zig build -Doptimize=ReleaseSafe
+zig build
 ```
 
-Build a static Linux binary:
+Default `zig build` builds `ReleaseSmall` with compile-time symbol stripping (`-Dstrip=true`, no unwind tables).
+
+Build a static Linux binary (`479,664` bytes, ~480 KB, statically linked `x86_64-linux-musl`):
 
 ```bash
-zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe
+zig build -Dtarget=x86_64-linux-musl
 ```
+
+For debug or unstripped builds, pass `-Doptimize=Debug` (unstripped by default) or `-Dstrip=false`.
 
 Initialize your data directory and try the CLI:
 
@@ -26,6 +30,21 @@ Initialize your data directory and try the CLI:
 ./zig-out/bin/subwatch -html -o /tmp/subwatch.html
 ./zig-out/bin/subwatch -shot -o /tmp/subwatch.png
 ```
+
+## Optional dependencies
+
+Core commands (`-init`, `-list`, `-due`, `-add -icon ...`, `-set`, `-rm`, `-html`) have zero external runtime dependencies.
+
+- `curl` (optional): used only for automatic icon fetching on `-add` without `-icon`, and on `-icon`.
+- Headless Chromium or Chrome (optional): used only for `-shot`.
+
+When `curl` is missing:
+
+- `-icon` exits with an error naming `curl`. It explains how to place an image in `icons/` next to `subscriptions.json` and run `-set -id <id> -icon icons/<file>`.
+- `-add` (without `-icon`) prints a warning naming `curl` and saves the subscription with an empty `icon` (`iconSource: "none"`).
+- Passing `-icon ""` or `-icon icons/<file>` skips `curl` completely.
+
+SubWatch does not copy arbitrary external paths via `-icon`. Place manual icon files in `<data-dir>/icons/` and reference them as `icons/<file>`.
 
 ## Data location and config
 
@@ -55,7 +74,8 @@ The `remind` field lists whole days before a charge that trigger alerts (`0` = d
 ### First principles
 
 - One JSON array holds every subscription.
-- Zero third-party runtime libraries. Only `-shot` calls an external Chromium binary.
+- Zero third-party runtime libraries. Core commands need no external tools.
+- Optional external tools: `curl` (icon fetch only) and Chromium/Chrome (`-shot` only).
 - All flags use a single dash and space-separated values (`-month 2027-02`, not `--month=2027-02`).
 - Default output is plain text. Pass `-json` for machine-readable output (not valid on `-shot` or `-h`).
 - Accounts are derived from `subscriptions.json`. No emails are hardcoded in the binary.
@@ -135,7 +155,9 @@ subwatch -due -remind 0,1,7 -json
 
 #### Add a subscription (`-add`)
 
-Append a row and fetch a local icon unless `-icon` is supplied. Required flags: `-id`, `-name`, `-price`, `-cycle`, `-next`, `-account`, plus `-every <int>` when `-cycle` is `days`. Optional flags: `-currency`, `-domain <host>`, `-icon <path>`, `-color <#hex>`, `-json`, `-data <path>`.
+Append a row and fetch a local icon with `curl` unless `-icon` is supplied. Required flags: `-id`, `-name`, `-price`, `-cycle`, `-next`, `-account`, plus `-every <int>` when `-cycle` is `days`. Optional flags: `-currency`, `-domain <host>`, `-icon <path>`, `-color <#hex>`, `-json`, `-data <path>`.
+
+Pass `-icon ""` or `-icon icons/<file>` to skip `curl` completely. SubWatch does not copy arbitrary external paths via `-icon`; place manual files in `<data-dir>/icons/` first. If `curl` is missing and `-icon` is omitted, `-add` warns naming `curl` and saves the row with an empty `icon` (`iconSource: "none"`).
 
 ```bash
 subwatch -add -id netflix -name "Netflix" -price 15.99 -cycle monthly -next 2027-01-15 -account user@example.com -domain netflix.com
@@ -152,7 +174,9 @@ subwatch -set -id netflix -price 17.49 -json
 
 #### Refresh an icon (`-icon`)
 
-Fetch a new local icon for an existing `-id` and update the row. Optional flags: `-domain <host>`, `-name <name>`, `-json`, `-data <path>`.
+Fetch a new local icon for an existing `-id` using `curl` and update the row. Optional flags: `-domain <host>`, `-name <name>`, `-json`, `-data <path>`.
+
+If `curl` is missing, `-icon` exits `1` with an error naming `curl` and explaining how to put an image in `icons/` next to `subscriptions.json` and pass `-set -id <id> -icon icons/<file>`. SubWatch does not copy arbitrary external paths via `-icon`.
 
 ```bash
 subwatch -icon -id netflix -domain netflix.com
@@ -255,6 +279,7 @@ Common errors:
 - Missing `-every` with `-cycle days`, or `-every` paired with another cycle.
 - Missing data file, invalid JSON, or schema violation.
 - Lock wait timeout after about 5 seconds.
+- Missing `curl` on `-icon`.
 - Missing Chromium binary or screenshot capture failure.
 
 ### Honest limits
@@ -267,11 +292,12 @@ Common errors:
 - Because the HTML has zero JavaScript, `-shot` does not run browser `pageerror`, `console.error`, or horizontal overflow checks.
 - Timezone resolution checks `config.json`, `$TZ`, and `/etc/localtime`. When a timezone file cannot be read or parsed, SubWatch falls back to `UTC`.
 - Totals sum raw numeric prices with no FX conversion. Mixed-currency files format totals with the first matching row's currency.
-- Icon lookups check the target site (`<link>` tags, `/apple-touch-icon.png`, `/favicon.*`), then Google favicon (`sz=256`, skipping 16x16 globes), then a local 64x64 letter-tile SVG. There is no bundled `simple-icons` database. Network requests time out and can fail offline. On `-add`, a failed icon fetch saves the row with `icon: ""` and prints a warning.
+- Icon lookups check the target site (`<link>` tags, `/apple-touch-icon.png`, `/favicon.*`), then Google favicon (`sz=256`, skipping 16x16 globes), then a local 64x64 letter-tile SVG. There is no bundled `simple-icons` database. Network requests use optional `curl`, time out, and can fail offline. If `curl` is missing, `-add` without `-icon` warns naming `curl` and saves the row with `icon: ""` (`iconSource: "none"`), while `-icon` exits with an error naming `curl`. Other failed fetches on `-add` save the row with `icon: ""` and print a warning.
+- SubWatch does not copy arbitrary external paths via `-icon`. Manual icons must live in `<data-dir>/icons/` and be referenced as `icons/<file>`.
 
 ### Verification
 
-Build the binary first (`zig build -Doptimize=ReleaseSafe`), then run the verification scripts:
+Build the binary first (`zig build`), then run the verification scripts:
 
 - `scripts/e2e.sh`: end-to-end suite in temporary directories. Covers CLI lifecycle, recurrence math, validation errors, lock and concurrency cases, icons, `-html`, and `-shot`. Also invokes `scripts/check-size.sh`.
 - `scripts/check-size.sh`: enforces `<= 200` lines per file, `<= 50` lines per function, and no Zig `test` blocks across `build.zig`, `src/`, and `scripts/`.

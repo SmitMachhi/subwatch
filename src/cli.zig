@@ -68,8 +68,9 @@ const help_text =
     \\  - -remind overrides config.json for one -due run (comma-separated 0..365; "" turns off alerts).
     \\  - -list/-due/-html/-shot fail on unknown -account or -highlight values; -account accepts full email, unambiguous local part (case-insensitive), or "all".
     \\  - -add/-set require an email-shaped -account and warn on stderr if the email is new.
-    \\  - -add fetches a local icon outside the lock (site -> google -> letter); fetch failures warn and save without an icon.
-    \\  - -icon refreshes an existing subscription's icon (fails if -id is unknown or lookup/save fails).
+    \\  - -add fetches a local icon outside the lock (site -> google -> letter) using curl; if curl is missing or lookup fails, it warns and saves without an icon. Pass -icon <path> (e.g. icons/<file> or "") to set or skip the icon without curl.
+    \\  - -icon refreshes an existing subscription's icon using curl (fails if -id is unknown, curl is missing, or lookup/save fails).
+    \\  - Optional dependency: curl is only needed for icon fetching on -add (without -icon) and -icon.
     \\  - -rm deletes the row's icon file only if no remaining subscription references it.
     \\  - -html generates a self-contained static HTML document with no JavaScript (stdout if -o is omitted).
     \\  - -shot renders static HTML in local headless Chromium/Chrome (use -browser <path> or SUBWATCH_BROWSER to override PATH discovery).

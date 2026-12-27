@@ -148,8 +148,12 @@ pub fn handle(
     };
     const lookup_name = target.explicit_name orelse pre_rows[pre_idx].name;
 
-    var fetched = icon.fetchIcon(fetch_gpa, io, target.id, lookup_name, target.domain, null, default_icon_timeout_ms) catch |err| {
-        diag.set(tmp, "Failed to fetch icon for \"{s}\": {s}", .{ target.id, @errorName(err) });
+    var fetched = icon.fetchIcon(fetch_gpa, io, env_map, target.id, lookup_name, target.domain, null, default_icon_timeout_ms) catch |err| {
+        if (err == error.CurlNotFound) {
+            diag.set(tmp, "curl not found in PATH; install curl to fetch icons, or put an image in icons/ next to subscriptions.json and pass -set -id {s} -icon icons/<file>", .{target.id});
+        } else {
+            diag.set(tmp, "Failed to fetch icon for \"{s}\": {s}", .{ target.id, @errorName(err) });
+        }
         return error.CliError;
     };
     defer fetched.deinit(fetch_gpa);

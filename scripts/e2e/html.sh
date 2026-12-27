@@ -86,28 +86,9 @@ EOF
   assert_contains "-html empty month names filtered account" "$html_zero" "Nothing scheduled for acct-y@example.com"
 }
 
-test_optional_icon_fetch() {
-  local html_dir="$1" icon_json
-  # Opt-in to avoid network stalls in default runs.
-  if [[ "${SUBWATCH_E2E_ICON_FETCH:-0}" != "1" ]]; then
-    return
-  fi
-  icon_json="$("$ZIG_BIN" -icon -id svc-trav -domain nonexistent-test-9f8e7d.invalid -data "$html_dir/subscriptions.json" -json)"
-  python3 - "$icon_json" "$html_dir" <<'PY' && ok "Tier 3 -icon offline fallback saves valid SVG letter tile" || fail "Tier 3 -icon fallback failed: $icon_json"
-import json, os, sys
-d = json.loads(sys.argv[1])
-assert d["iconSource"] == "letter", f"expected letter, got {d}"
-rel = d["subscription"]["icon"]
-with open(os.path.join(sys.argv[2], rel), "r", encoding="utf-8") as f:
-    svg = f.read()
-assert "<svg" in svg and "</svg>" in svg, "invalid SVG tile"
-PY
-}
-
 run_html_group() {
   HTML_DIR="$TMPDIR_ROOT/htmltest"
   setup_html_fixture "$HTML_DIR"
   test_html_self_contained "$HTML_DIR"
   test_html_modes_and_empty "$HTML_DIR"
-  test_optional_icon_fetch "$HTML_DIR"
 }

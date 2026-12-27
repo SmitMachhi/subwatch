@@ -1,12 +1,14 @@
 //! site.zig - Tier 1 official-site icon lookup (`<link>` tags + direct probes).
 //!
-//! Fetches `https://<domain>/`, parses `<link>` icon candidates, appends direct
-//! favicon/apple-touch probes, and checks up to 8 deduplicated URLs per domain.
+//! Fetches `https://<domain>/` (or `<domain>/` when explicit `http://`/`https://`),
+//! parses `<link>` icon candidates, appends direct favicon/apple-touch probes,
+//! and checks up to 8 deduplicated URLs per domain.
 
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const http = @import("http.zig");
+const ascii = @import("ascii.zig");
+const curl = @import("curl.zig");
 const html = @import("html.zig");
 const image = @import("image.zig");
 
@@ -49,13 +51,7 @@ const SiteSelection = struct {
         self.best_other = null;
     }
 
-    fn updateBest(
-        allocator: Allocator,
-        slot: *?CandidateBest,
-        ext: []const u8,
-        data: []u8,
-        width: u32,
-    ) void {
+    fn updateBest(allocator: Allocator, slot: *?CandidateBest, ext: []const u8, data: []u8, width: u32) void {
         if (slot.* == null or width > slot.*.?.width) {
             if (slot.*) |*b| b.deinit(allocator);
             slot.* = .{ .ext = ext, .data = data, .color = null, .width = width };
@@ -67,10 +63,8 @@ const SiteSelection = struct {
     fn takeBest(self: *SiteSelection, allocator: Allocator) ?SiteIcon {
         if (self.best_png_svg) |b| {
             self.best_png_svg = null;
-            if (self.best_other) |*o| {
-                o.deinit(allocator);
-                self.best_other = null;
-            }
+            if (self.best_other) |*o| o.deinit(allocator);
+            self.best_other = null;
             return .{ .ext = b.ext, .data = b.data, .color = b.color };
         }
         if (self.best_other) |b| {
@@ -85,12 +79,12 @@ const SiteSelection = struct {
 pub fn fetchFromSiteTier(
     allocator: Allocator,
     io: Io,
-    client: *std.http.Client,
+    env_map: *const std.process.Environ.Map,
     domains: []const []u8,
     timeout_ms: u64,
-) !?SiteIcon {
+) curl.Error!?SiteIcon {
     for (domains) |domain| {
-        if (try fetchSiteDomain(allocator, io, client, domain, timeout_ms)) |hit| {
+        if (try fetchSiteDomain(allocator, io, env_map, domain, timeout_ms)) |hit| {
             return hit;
         }
     }
@@ -100,11 +94,11 @@ pub fn fetchFromSiteTier(
 fn fetchSiteDomain(
     allocator: Allocator,
     io: Io,
-    client: *std.http.Client,
+    env_map: *const std.process.Environ.Map,
     domain: []const u8,
     timeout_ms: u64,
-) !?SiteIcon {
-    var candidates = try collectSiteCandidates(allocator, io, client, domain, timeout_ms);
+) curl.Error!?SiteIcon {
+    var candidates = try collectSiteCandidates(allocator, io, env_map, domain, timeout_ms);
     defer {
         for (candidates.items) |u| allocator.free(u);
         candidates.deinit(allocator);
@@ -115,7 +109,7 @@ fn fetchSiteDomain(
     defer sel.deinit(allocator);
 
     for (candidates.items[0..probe_limit]) |url| {
-        if (probeCandidate(allocator, io, client, url, timeout_ms, &sel)) |hit| {
+        if (try probeCandidate(allocator, io, env_map, url, timeout_ms, &sel)) |hit| {
             return hit;
         }
     }
@@ -125,11 +119,13 @@ fn fetchSiteDomain(
 fn collectSiteCandidates(
     allocator: Allocator,
     io: Io,
-    client: *std.http.Client,
+    env_map: *const std.process.Environ.Map,
     domain: []const u8,
     timeout_ms: u64,
-) !std.ArrayList([]u8) {
-    const home_url = try std.fmt.allocPrint(allocator, "https://{s}/", .{domain});
+) curl.Error!std.ArrayList([]u8) {
+    const origin = try formatOrigin(allocator, domain);
+    defer allocator.free(origin);
+    const home_url = try std.fmt.allocPrint(allocator, "{s}/", .{origin});
     defer allocator.free(home_url);
 
     var candidates: std.ArrayList([]u8) = .empty;
@@ -138,7 +134,7 @@ fn collectSiteCandidates(
         candidates.deinit(allocator);
     }
 
-    if (http.getWithTimeout(allocator, io, client, home_url, max_html_bytes, timeout_ms)) |resp_val| {
+    if (try curl.get(allocator, io, env_map, home_url, max_html_bytes, timeout_ms)) |resp_val| {
         var resp = resp_val;
         defer resp.deinit(allocator);
         if (resp.body.len > 0) {
@@ -147,7 +143,7 @@ fn collectSiteCandidates(
     }
 
     for (direct_probes) |probe| {
-        const url = try std.fmt.allocPrint(allocator, "https://{s}{s}", .{ domain, probe });
+        const url = try std.fmt.allocPrint(allocator, "{s}{s}", .{ origin, probe });
         if (containsExact(candidates.items, url)) {
             allocator.free(url);
         } else {
@@ -157,15 +153,22 @@ fn collectSiteCandidates(
     return candidates;
 }
 
+fn formatOrigin(allocator: Allocator, domain: []const u8) error{OutOfMemory}![]u8 {
+    if (ascii.startsWithIgnoreCase(domain, "http://") or ascii.startsWithIgnoreCase(domain, "https://")) {
+        return allocator.dupe(u8, domain);
+    }
+    return std.fmt.allocPrint(allocator, "https://{s}", .{domain});
+}
+
 fn probeCandidate(
     allocator: Allocator,
     io: Io,
-    client: *std.http.Client,
+    env_map: *const std.process.Environ.Map,
     url: []const u8,
     timeout_ms: u64,
     sel: *SiteSelection,
-) ?SiteIcon {
-    var resp = http.getWithTimeout(allocator, io, client, url, image.max_image_bytes, timeout_ms) orelse return null;
+) curl.Error!?SiteIcon {
+    var resp = (try curl.get(allocator, io, env_map, url, image.max_image_bytes, timeout_ms)) orelse return null;
     const info = image.inspectImageBuffer(resp.body, resp.content_type) orelse {
         resp.deinit(allocator);
         return null;

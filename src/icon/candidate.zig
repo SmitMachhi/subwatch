@@ -53,9 +53,13 @@ pub fn resolveUrl(allocator: Allocator, domain: []const u8, base_url: []const u8
         return allocator.dupe(u8, href);
     }
     if (std.mem.startsWith(u8, href, "//")) {
-        return std.fmt.allocPrint(allocator, "https:{s}", .{href});
+        const scheme = if (ascii.startsWithIgnoreCase(base_url, "http://")) "http" else "https";
+        return std.fmt.allocPrint(allocator, "{s}:{s}", .{ scheme, href });
     }
     if (std.mem.startsWith(u8, href, "/")) {
+        if (ascii.startsWithIgnoreCase(domain, "http://") or ascii.startsWithIgnoreCase(domain, "https://")) {
+            return std.fmt.allocPrint(allocator, "{s}{s}", .{ domain, href });
+        }
         return std.fmt.allocPrint(allocator, "https://{s}{s}", .{ domain, href });
     }
     var rel = href;

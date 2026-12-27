@@ -35,6 +35,7 @@ fn fetchIconUnlocked(
     fetch_gpa: Allocator,
     tmp: Allocator,
     io: Io,
+    env_map: *const std.process.Environ.Map,
     in: *const AddInput,
     diag: *Diagnostic,
 ) !FetchOutcome {
@@ -43,14 +44,17 @@ fn fetchIconUnlocked(
         diag.set(tmp, "Subscription id already exists: {s}", .{in.id});
         return error.CliError;
     }
-    if (icon.fetchIcon(fetch_gpa, io, in.id, in.name, in.domain, in.explicit_color, default_icon_timeout_ms)) |res| {
+    if (icon.fetchIcon(fetch_gpa, io, env_map, in.id, in.name, in.domain, in.explicit_color, default_icon_timeout_ms)) |res| {
         return .{ .result = res };
     } else |err| {
-        const warn = try std.fmt.allocPrint(
-            tmp,
-            "Icon fetch failed ({s}); added subscription without an icon.",
-            .{@errorName(err)},
-        );
+        const warn = if (err == error.CurlNotFound)
+            try tmp.dupe(u8, "curl not found in PATH; added subscription without an icon. Install curl to fetch icons, or put an image in icons/ next to subscriptions.json and pass -icon icons/<file> (or -icon \"\" to skip).")
+        else
+            try std.fmt.allocPrint(
+                tmp,
+                "Icon fetch failed ({s}); added subscription without an icon.",
+                .{@errorName(err)},
+            );
         return .{ .warning = warn };
     }
 }
@@ -154,7 +158,7 @@ pub fn handle(
 ) !void {
     const in = try add_input.parse(tmp, io, parsed, env_map, diag);
     var fetched: FetchOutcome = .{};
-    if (in.explicit_icon == null) fetched = try fetchIconUnlocked(fetch_gpa, tmp, io, &in, diag);
+    if (in.explicit_icon == null) fetched = try fetchIconUnlocked(fetch_gpa, tmp, io, env_map, &in, diag);
     defer if (fetched.result) |*f| f.deinit(fetch_gpa);
 
     const fetched_ptr: ?*const icon.FetchResult = if (fetched.result) |*f| f else null;

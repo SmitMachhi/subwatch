@@ -12,16 +12,33 @@ SubWatch tracks recurring subscriptions in one local JSON file. It projects bill
 Build from source with Zig 0.17.1:
 
 ```bash
-zig build -Doptimize=ReleaseSafe
+zig build
 ```
 
-Install the binary on `PATH`, or call `./zig-out/bin/subwatch` from the repo root. For a static Linux binary:
+Default `zig build` builds `ReleaseSmall` with compile-time symbol stripping (`-Dstrip=true`, no unwind tables).
+
+Install the binary on `PATH`, or call `./zig-out/bin/subwatch` from the repo root. For a static Linux binary (`479,664` bytes, ~480 KB, statically linked `x86_64-linux-musl`):
 
 ```bash
-zig build -Dtarget=x86_64-linux-musl -Doptimize=ReleaseSafe
+zig build -Dtarget=x86_64-linux-musl
 ```
 
-To use `-shot`, install Chrome or Chromium. Discovery checks `-browser <path>`, then `SUBWATCH_BROWSER`, then `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`). If none is found, `-shot` prints one error line and exits `1`. All other commands need no browser.
+For debug or unstripped builds, pass `-Doptimize=Debug` (unstripped by default) or `-Dstrip=false`.
+
+## Optional dependencies
+
+Core commands (`-init`, `-list`, `-due`, `-add -icon ...`, `-set`, `-rm`, `-html`) have zero external runtime dependencies.
+
+- `curl` (optional): used only for automatic icon fetching on `-add` without `-icon`, and on `-icon`.
+- Headless Chromium or Chrome (optional): used only for `-shot`. Discovery checks `-browser <path>`, then `SUBWATCH_BROWSER`, then `PATH` (`google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`). If none is found, `-shot` prints one error line and exits `1`.
+
+When `curl` is missing:
+
+- `-icon` exits with an error naming `curl`. It explains how to place an image in `icons/` next to `subscriptions.json` and pass `-set -id <id> -icon icons/<file>`.
+- `-add` (without `-icon`) warns naming `curl` and saves the subscription with an empty `icon` (`iconSource: "none"`).
+- Passing `-icon ""` or `-icon icons/<file>` skips `curl` completely.
+
+SubWatch does not copy arbitrary external paths via `-icon`. Place manual icon files in `<data-dir>/icons/` and reference them as `icons/<file>`.
 
 ## Mental model
 
@@ -101,7 +118,7 @@ subwatch -due -remind 0,1,7 -json
 
 ### Add a subscription (`-add`)
 
-Add one row and fetch a local icon unless you pass `-icon`. Required flags: `-id`, `-name`, `-price`, `-cycle`, `-next`, `-account`, plus `-every <int>` when `-cycle` is `days`.
+Add one row and fetch a local icon with `curl` unless you pass `-icon`. Required flags: `-id`, `-name`, `-price`, `-cycle`, `-next`, `-account`, plus `-every <int>` when `-cycle` is `days`. Passing `-icon ""` or `-icon icons/<file>` skips `curl` completely. If `curl` is missing and `-icon` is omitted, `-add` warns naming `curl` and saves the row with an empty `icon` (`iconSource: "none"`).
 
 ```bash
 subwatch -add -id netflix -name "Netflix" -price 15.99 -cycle monthly -next 2027-01-15 -account user@example.com -domain netflix.com
@@ -146,7 +163,7 @@ subwatch -shot -highlight netflix -month 2027-01 -today 2027-01-14 -o /tmp/netfl
 
 ### Refresh an icon (`-icon`)
 
-Fetch a new local icon for an existing `-id` and update the row.
+Fetch a new local icon for an existing `-id` using `curl` and update the row. If `curl` is missing, `-icon` exits `1` with an error naming `curl` and explaining how to put an image in `icons/` next to `subscriptions.json` and pass `-set -id <id> -icon icons/<file>`. SubWatch does not copy arbitrary external paths via `-icon`.
 
 ```bash
 subwatch -icon -id netflix -domain netflix.com
@@ -164,7 +181,8 @@ subwatch -h
 
 - Pick a short lowercase `-id` with letters, numbers, hyphens, or underscores (for example `cloud-storage`).
 - Pass `-currency` if the charge differs from your configured default currency.
-- Pass `-domain <host>` to guide icon lookup. Pass `-icon ""` to skip network lookup.
+- Pass `-domain <host>` to guide icon lookup (uses optional `curl`). Pass `-icon ""` or `-icon icons/<file>` to skip `curl` completely.
+- For manual icons, put the image in `icons/` next to `subscriptions.json` and pass `icons/<file>` via `-icon` (on `-add` or `-set`). SubWatch does not copy arbitrary external paths via `-icon`.
 - For `-cycle days`, pass `-every <int>` with the day interval (for example `-every 30`). Do not pass `-every` for `monthly`, `yearly`, or `weekly`.
 - Pass a full email address for `-account`. New account emails print a warning to stderr and exit 0.
 
@@ -206,4 +224,4 @@ Agent bots can read `subwatch -due -json` in place of this script.
 
 ## Privacy
 
-All subscription data, icons, and config stay on disk under the data directory. SubWatch sends no telemetry. Network requests run during `-add` (unless `-icon` is passed) and `-icon` to fetch brand icons. If you scan email during first-run setup, read receipts and invoices to propose rows for confirmation. Store only the confirmed subscription fields.
+All subscription data, icons, and config stay on disk under the data directory. SubWatch sends no telemetry. Network requests run via optional `curl` during `-add` (unless `-icon` is passed) and `-icon` to fetch brand icons. If you scan email during first-run setup, read receipts and invoices to propose rows for confirmation. Store only the confirmed subscription fields.

@@ -20,6 +20,9 @@ cleanup() {
     kill "$SLEEPER_PID" 2>/dev/null || true
     wait "$SLEEPER_PID" 2>/dev/null || true
   fi
+  if declare -F cleanup_icon_servers >/dev/null 2>&1; then
+    cleanup_icon_servers
+  fi
   rm -rf "$TMPDIR_ROOT"
 }
 trap cleanup EXIT
@@ -44,6 +47,7 @@ source "$SCRIPT_DIR/e2e/timezone.sh"
 source "$SCRIPT_DIR/e2e/validation.sh"
 source "$SCRIPT_DIR/e2e/locking.sh"
 source "$SCRIPT_DIR/e2e/html.sh"
+source "$SCRIPT_DIR/e2e/icon.sh"
 source "$SCRIPT_DIR/e2e/shot.sh"
 
 run_size_check() {
@@ -65,6 +69,7 @@ run_timezone_group
 run_validation_group
 run_locking_group
 run_html_group
+run_icon_group
 run_shot_group "$HTML_DIR"
 run_size_check
 

@@ -6,10 +6,10 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const Sha256 = std.crypto.hash.sha2.Sha256;
+const ascii = @import("ascii.zig");
 const domain_mod = @import("domain.zig");
 const site = @import("site.zig");
-const http = @import("http.zig");
+const curl = @import("curl.zig");
 const image = @import("image.zig");
 const color = @import("color.zig");
 const letter = @import("letter.zig");
@@ -43,10 +43,12 @@ pub const FetchResult = struct {
 };
 
 /// Fetches a subscription icon using the 3-tier lookup (`site` -> `google` -> `letter`).
-/// Tier 1 and Tier 2 failures fall through; Tier 3 always succeeds unless allocation fails.
+/// Tier 1 and Tier 2 failures fall through; `error.CurlNotFound` propagates immediately.
+/// Tier 3 always succeeds unless allocation fails.
 pub fn fetchIcon(
     allocator: Allocator,
     io: Io,
+    env_map: *const std.process.Environ.Map,
     id: []const u8,
     name: []const u8,
     domain: ?[]const u8,
@@ -63,10 +65,7 @@ pub fn fetchIcon(
     try domain_mod.buildCandidateDomains(allocator, &domains, id, name, domain);
 
     if (domains.items.len > 0) {
-        var client: std.http.Client = .{ .allocator = allocator, .io = io };
-        defer client.deinit();
-
-        if (try site.fetchFromSiteTier(allocator, io, &client, domains.items, effective_timeout)) |hit| {
+        if (try site.fetchFromSiteTier(allocator, io, env_map, domains.items, effective_timeout)) |hit| {
             return .{
                 .ext = hit.ext,
                 .data = hit.data,
@@ -75,7 +74,7 @@ pub fn fetchIcon(
             };
         }
 
-        if (try fetchFromGoogleTier(allocator, io, &client, domains.items, effective_timeout)) |res| {
+        if (try fetchFromGoogleTier(allocator, io, env_map, domains.items, effective_timeout)) |res| {
             return res;
         }
     }
@@ -86,20 +85,22 @@ pub fn fetchIcon(
 fn fetchFromGoogleTier(
     allocator: Allocator,
     io: Io,
-    client: *std.http.Client,
+    env_map: *const std.process.Environ.Map,
     domains: []const []u8,
     timeout_ms: u64,
 ) !?FetchResult {
-    var globe_resp = http.getWithTimeout(allocator, io, client, globe_probe_url, image.max_image_bytes, timeout_ms) orelse return null;
-    var globe_hash: [Sha256.digest_length]u8 = undefined;
-    Sha256.hash(globe_resp.body, &globe_hash, .{});
-    globe_resp.deinit(allocator);
+    for (domains) |d| {
+        if (isLocalOrHttpDomain(d)) return null;
+    }
+
+    var globe_resp = (try curl.get(allocator, io, env_map, globe_probe_url, image.max_image_bytes, timeout_ms)) orelse return null;
+    defer globe_resp.deinit(allocator);
 
     for (domains) |domain| {
         const url = try std.fmt.allocPrint(allocator, "https://www.google.com/s2/favicons?domain={s}&sz=256", .{domain});
         defer allocator.free(url);
 
-        var resp = http.getWithTimeout(allocator, io, client, url, image.max_image_bytes, timeout_ms) orelse continue;
+        var resp = (try curl.get(allocator, io, env_map, url, image.max_image_bytes, timeout_ms)) orelse continue;
         const info = image.inspectImageBuffer(resp.body, resp.content_type) orelse {
             resp.deinit(allocator);
             continue;
@@ -108,9 +109,7 @@ fn fetchFromGoogleTier(
             resp.deinit(allocator);
             continue;
         }
-        var digest: [Sha256.digest_length]u8 = undefined;
-        Sha256.hash(resp.body, &digest, .{});
-        if (std.mem.eql(u8, &digest, &globe_hash)) {
+        if (std.mem.eql(u8, resp.body, globe_resp.body)) {
             resp.deinit(allocator);
             continue;
         }
@@ -123,6 +122,13 @@ fn fetchFromGoogleTier(
         };
     }
     return null;
+}
+
+fn isLocalOrHttpDomain(d: []const u8) bool {
+    if (ascii.startsWithIgnoreCase(d, "http://")) return true;
+    var host = if (ascii.startsWithIgnoreCase(d, "https://")) d[8..] else d;
+    if (std.mem.findScalar(u8, host, ':')) |colon| host = host[0..colon];
+    return std.ascii.eqlIgnoreCase(host, "127.0.0.1") or std.ascii.eqlIgnoreCase(host, "localhost");
 }
 
 fn buildLetterResult(allocator: Allocator, name: []const u8, color_override: ?[]const u8) !FetchResult {

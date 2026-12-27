@@ -53,34 +53,64 @@ fn normalizeDomain(allocator: Allocator, raw: []const u8) !?[]u8 {
     var s = std.mem.trim(u8, raw, " \t\r\n");
     if (s.len == 0) return null;
 
+    if (ascii.startsWithIgnoreCase(s, "http://")) {
+        return normalizeHttpOrigin(allocator, s[7..]);
+    }
     if (ascii.startsWithIgnoreCase(s, "https://")) {
         s = s[8..];
-    } else if (ascii.startsWithIgnoreCase(s, "http://")) {
-        s = s[7..];
     }
 
     if (std.mem.findAny(u8, s, "/?#")) |idx| {
         s = s[0..idx];
     }
-
     if (s.len > 0 and s[0] != '[') {
         if (std.mem.findScalar(u8, s, ':')) |colon| {
             s = s[0..colon];
         }
     }
+    const host = cleanHost(s) orelse return null;
+    return try allocLower(allocator, host);
+}
 
-    s = std.mem.trimEnd(u8, std.mem.trim(u8, s, " \t\r\n"), ".");
-    if (s.len == 0) return null;
+fn normalizeHttpOrigin(allocator: Allocator, rest: []const u8) !?[]u8 {
+    const authority = if (std.mem.findAny(u8, rest, "/?#")) |idx| rest[0..idx] else rest;
+    var host_part = authority;
+    var port_num: ?u16 = null;
+    if (std.mem.findScalar(u8, authority, ':')) |colon| {
+        host_part = authority[0..colon];
+        const port_str = authority[colon + 1 ..];
+        port_num = parseValidPort(port_str) orelse return null;
+    }
+    const host = cleanHost(host_part) orelse return null;
+    const lower = try allocLower(allocator, host);
+    defer allocator.free(lower);
+    if (port_num) |port| {
+        return try std.fmt.allocPrint(allocator, "http://{s}:{d}", .{ lower, port });
+    }
+    return try std.fmt.allocPrint(allocator, "http://{s}", .{lower});
+}
 
-    if (std.mem.findAny(u8, s, " \t\r\n\\@") != null) return null;
-    for (s) |c| {
+fn parseValidPort(port_str: []const u8) ?u16 {
+    if (port_str.len == 0) return null;
+    for (port_str) |c| {
+        if (!std.ascii.isDigit(c)) return null;
+    }
+    const port = std.fmt.parseInt(u16, port_str, 10) catch return null;
+    return if (port >= 1) port else null;
+}
+
+fn cleanHost(raw: []const u8) ?[]const u8 {
+    const host = std.mem.trimEnd(u8, std.mem.trim(u8, raw, " \t\r\n"), ".");
+    if (host.len == 0) return null;
+    for (host) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-') return null;
     }
+    return host;
+}
 
+fn allocLower(allocator: Allocator, s: []const u8) ![]u8 {
     const out = try allocator.alloc(u8, s.len);
-    for (s, 0..) |c, i| {
-        out[i] = std.ascii.toLower(c);
-    }
+    for (s, 0..) |c, i| out[i] = std.ascii.toLower(c);
     return out;
 }
 
