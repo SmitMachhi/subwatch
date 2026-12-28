@@ -2,7 +2,31 @@
 
 SubWatch tracks recurring subscriptions in one local JSON file (`subscriptions.json`). It ships as a single Zig binary. Core commands need zero external runtime dependencies. Commands list charges, check due dates, edit rows, render static HTML calendars, and capture PNG screenshots.
 
+![SubWatch monthly calendar view](docs/demo-calendar.png)
+*Monthly calendar rendered with `subwatch -shot`.*
+
+![SubWatch alert highlight view](docs/demo-alert.png)
+*Highlighted renewal alert rendered with `subwatch -shot -highlight <id>`.*
+
 ## Quick start
+
+### Install prebuilt binary (Linux x86_64)
+
+The latest release (`v0.1.0`) ships a ~480 KB static `x86_64` Linux binary (`subwatch-linux-x86_64`) and a checksum file (`SHA256SUMS`).
+
+```bash
+curl -fsSL -o subwatch-linux-x86_64 https://github.com/SmitMachhi/subwatch/releases/latest/download/subwatch-linux-x86_64
+curl -fsSL -o SHA256SUMS https://github.com/SmitMachhi/subwatch/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS
+mkdir -p ~/.local/bin
+mv subwatch-linux-x86_64 ~/.local/bin/subwatch
+chmod +x ~/.local/bin/subwatch
+rm -f SHA256SUMS
+```
+
+Make sure `~/.local/bin` is on your `PATH` (for example `export PATH="$HOME/.local/bin:$PATH"`).
+
+### Build from source
 
 Build with Zig 0.17.1:
 
@@ -20,15 +44,17 @@ zig build -Dtarget=x86_64-linux-musl
 
 For debug or unstripped builds, pass `-Doptimize=Debug` (unstripped by default) or `-Dstrip=false`.
 
-Initialize your data directory and try the CLI:
+### Try it
+
+Initialize your data directory and run through the CLI (use `./zig-out/bin/subwatch` if running from a source build):
 
 ```bash
-./zig-out/bin/subwatch -init
-./zig-out/bin/subwatch -add -id netflix -name "Netflix" -price 15.99 -cycle monthly -next 2027-01-15 -account user@example.com -icon ""
-./zig-out/bin/subwatch -list
-./zig-out/bin/subwatch -due -date 2027-01-14
-./zig-out/bin/subwatch -html -o /tmp/subwatch.html
-./zig-out/bin/subwatch -shot -o /tmp/subwatch.png
+subwatch -init
+subwatch -add -id netflix -name "Netflix" -price 15.99 -cycle monthly -next 2027-01-15 -account user@example.com -icon ""
+subwatch -list
+subwatch -due -date 2027-01-14
+subwatch -html -o /tmp/subwatch.html
+subwatch -shot -o /tmp/subwatch.png
 ```
 
 ## Optional dependencies
@@ -321,6 +347,8 @@ Build the binary first (`zig build`), then run the verification scripts:
 - `src/icon.zig` and `src/icon/`: thin facade and focused submodules for icon lookup, magic-byte inspection, file writes, and cleanup
 - `src/render.zig` and `src/render/`: thin facade and focused submodules for static HTML rendering, browser discovery, CDP client, and screenshot capture
 - `src/styles/*.css`: 8 CSS section files concatenated and embedded at compile time
+- `docs/demo-calendar.png`: monthly calendar demo screenshot
+- `docs/demo-alert.png`: alert highlight demo screenshot
 - `examples/subscriptions.example.json`: fake sample subscription data
 - `scripts/e2e.sh` and `scripts/e2e/`: end-to-end CLI, recurrence, validation, lock, icon, `-html`, and `-shot` suite with modular helpers (including `scripts/e2e/due.sh` and `scripts/e2e/due_text.sh`)
 - `scripts/check-size.sh` and `scripts/check-size/`: file length (`<= 200` lines), function length (`<= 50` lines), and Zig `test`-block checker

@@ -9,7 +9,26 @@ SubWatch tracks recurring subscriptions in one local JSON file. It projects bill
 
 ## Install
 
-Build from source with Zig 0.17.1:
+Install the prebuilt static Linux `x86_64` binary (~480 KB) and verify its SHA-256 checksum:
+
+```bash
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  curl -fsSL -o subwatch-linux-x86_64 https://github.com/SmitMachhi/subwatch/releases/latest/download/subwatch-linux-x86_64
+  curl -fsSL -o SHA256SUMS https://github.com/SmitMachhi/subwatch/releases/latest/download/SHA256SUMS
+  sha256sum -c SHA256SUMS
+  mkdir -p ~/.local/bin
+  mv subwatch-linux-x86_64 ~/.local/bin/subwatch
+  chmod +x ~/.local/bin/subwatch
+)
+```
+
+Make sure `~/.local/bin` is on `PATH`.
+
+Or build from source with Zig 0.17.1:
 
 ```bash
 zig build
@@ -190,7 +209,7 @@ subwatch -h
 
 1. Install the `subwatch` binary on `PATH` (or build it from source).
 2. Run `subwatch -init`.
-3. Ask the user for their timezone, currency, which days before a charge they want alerts (for example day of, 1 day before, 7 days before), and what local time they want the daily check.
+3. If you already know the user's timezone, infer the matching currency and ask `"Use <timezone> and <currency>?"`. Only ask them to type timezone and currency if the timezone is unknown or they say no. Also ask which reminder days they want (for example day of, 1 day before, 7 days before) and what local time they want the daily check.
 4. Write `timezone`, `currency`, and `remind` to `config.json` next to `subscriptions.json`. Do not store a schedule time in `config.json` (no `remindAt` field). The daily run time lives in the bot's scheduler.
 5. Ask the user which subscriptions they pay for, or (with permission) scan their email for recent receipts and invoices to suggest rows.
 6. Show the user every candidate row (name, price, currency, cycle, next charge date, account) and get confirmation before running `-add`.

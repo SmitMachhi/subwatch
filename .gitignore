@@ -2,6 +2,7 @@ zig-out/
 .zig-cache/
 shots/
 *.png
+!docs/*.png
 *.tmp
 *.lock
 __pycache__/
